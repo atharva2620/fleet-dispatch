@@ -4,16 +4,16 @@ import { log } from "./log.js";
 const DEMO_ID = "pune-desk-board-v2";
 
 const DRIVER_NAMES = [
-  "Rohan Patil", "Sneha Kulkarni", "Amit Jadhav", "Priya Deshmukh", "Nikhil Shinde",
-  "Kavita More", "Sagar Pawar", "Meera Joshi", "Rahul Bhosale", "Anjali Gaikwad",
-  "Vikram Salunkhe", "Pooja Chavan", "Kiran Jagtap", "Neha Kale", "Suresh Kadam",
-  "Deepa Sawant", "Ajay Ghorpade", "Rutuja Mane", "Omkar Lokhande", "Swati Bhoite",
-  "Mahesh Thorat", "Isha Khot", "Pratik Wagh", "Sonal Rane", "Ganesh Phadtare",
-  "Asha Nikam", "Tushar Dabhade", "Manasi Apte", "Yogesh Kapse", "Pallavi Date",
-  "Nilesh Bankar", "Shruti Oak", "Harshal Pisal", "Vaishali Gokhale", "Sachin Unde",
-  "Madhuri Dhumal", "Abhijit Khedekar", "Tejaswi Sathe", "Prasad Chaudhari", "Komal Bandal",
-  "Sameer Inamdar", "Rupali Mohite", "Akshay Landge", "Namrata Jagtap", "Vishal Yenpure",
-  "Sonali Kadam", "Aditya Bhagat", "Trupti Shelar", "Kunal Auti", "Divya Phadke",
+  "Rohan Patil", "Siddharth Kulkarni", "Amit Jadhav", "Pranav Deshmukh", "Nikhil Shinde",
+  "Kedar More", "Sagar Pawar", "Mihir Joshi", "Rahul Bhosale", "Aniket Gaikwad",
+  "Vikram Salunkhe", "Pankaj Chavan", "Kiran Jagtap", "Nitin Kale", "Suresh Kadam",
+  "Deepak Sawant", "Ajay Ghorpade", "Rushikesh Mane", "Omkar Lokhande", "Swapnil Bhoite",
+  "Mahesh Thorat", "Ishaan Khot", "Pratik Wagh", "Saurabh Rane", "Ganesh Phadtare",
+  "Ashok Nikam", "Tushar Dabhade", "Mandar Apte", "Yogesh Kapse", "Parag Date",
+  "Nilesh Bankar", "Shreyas Oak", "Harshal Pisal", "Vaibhav Gokhale", "Sachin Unde",
+  "Milind Dhumal", "Abhijit Khedekar", "Tejas Sathe", "Prasad Chaudhari", "Kaustubh Bandal",
+  "Sameer Inamdar", "Rupesh Mohite", "Akshay Landge", "Narendra Jagtap", "Vishal Yenpure",
+  "Sandeep Kadam", "Aditya Bhagat", "Tanmay Shelar", "Kunal Auti", "Digvijay Phadke",
 ];
 
 type DemoOrder = {
@@ -66,7 +66,7 @@ export async function runDemoBoard(pool: pg.Pool): Promise<void> {
     return;
   }
 
-  await pool.query("UPDATE users SET name = $1 WHERE username = 'dispatcher'", ["Ananya Deshpande"]);
+  await pool.query("UPDATE users SET name = $1 WHERE username = 'dispatcher'", ["Atharva Wani"]);
   await pool.query("UPDATE users SET name = $1 WHERE username = 'dispatcher2'", ["Kabir Mehta"]);
   await pool.query("UPDATE users SET name = $1 WHERE username = 'driver'", ["Rohan Patil"]);
 
