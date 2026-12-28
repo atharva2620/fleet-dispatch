@@ -111,6 +111,7 @@ function cannotAnswer(pack: FactPack, timeoutMs: number, reason: string, citedId
 const ORDER_STOP = new Set([
   "which","driver","drivers","running","run","the","order","orders","is","a","an","for","of","on","who","what","where","currently","now","delivery","job","jobs","and","to","from","with","that","this","please","show","list","name","names",
   "tell","about","doing","happen","happening","status","going","will","miss","their","deadline","late","free","available","idle","assigned","busy","waiting","unassigned","stale","signal","gps","summary","board","right","how","many","open","need","needs","attention","without","pickup","drop","destination","customer","merchant","title","zone","north","south","east","west","central","pune","desk","shift","overview","are","was","were","can","could","should","any","all","there","here","into","onto","near","around","within","missed","arrive","window","enroute","route","transit","road","trip","active",
+  "much","eta","deliver","when","details","detail","long","time","reserved","working","delivered","pending","signals","everyone","delays","delay","pickups","old",
 ]);
 
 function words(text: string): string[] {
@@ -158,7 +159,6 @@ function driverFromName(pack: FactPack, question: string) {
   const full = pack.drivers.filter((driver) => driver.name && q.includes(driver.name.toLowerCase()));
   if (full.length === 1) return full[0];
   if (full.length > 1) return full.sort((a, b) => b.name.length - a.name.length)[0];
-  if (!/\b(?:where|doing|status|driver|who)\b/i.test(question)) return null;
   const tokens = words(question).filter((word) => word.length >= 4 && !ORDER_STOP.has(word));
   const hits = pack.drivers.filter((driver) => words(driver.name || "").some((part) => tokens.includes(part)));
   return hits.length === 1 ? hits[0] : null;
@@ -176,15 +176,28 @@ function unknownPlace(pack: FactPack, question: string, scope: ZoneScope | null)
   return !pack.zones.some((zone) => zone.name.toLowerCase() === place || zone.id.toLowerCase() === `zone-${place}` || words(zone.name).includes(place));
 }
 
-function driverAnswer(pack: FactPack, driver: FactPack["drivers"][number], timeoutMs: number): CopilotAnswer {
+function clockIst(iso: string) {
+  const time = Date.parse(iso);
+  if (Number.isNaN(time)) return iso;
+  return new Date(time).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" }) + " IST";
+}
+
+function driverAnswer(pack: FactPack, driver: FactPack["drivers"][number], timeoutMs: number, question = ""): CopilotAnswer {
   const place = driver.zoneId ? `${driver.zoneId} (${driver.zoneName})` : "outside the six Pune zones";
   const job = pack.orders.find((order) => order.driverId === driver.id && order.status !== "delivered");
   const label = driver.name ? `${driver.name} ${driver.id}` : driver.id;
-  const answer = job
-    ? `${label} is in ${place}, on ${job.id} ${job.code} ${job.title}, status ${job.status}. Signal is ${driver.stale ? "stale" : driver.quality}.`
-    : `${label} is in ${place}, ${driver.paused ? "on a break" : driver.busy ? "reserved" : driver.stale ? "location outdated" : "free for a new job"}. Signal is ${driver.stale ? "stale" : driver.quality}.`;
-  assertCitedIds(pack, answer);
-  return { status: "answered", source: "local-rules", answer, citedIds: citedIds(answer), timeoutMs };
+  const q = question.toLowerCase();
+  let answer: string;
+  if (job && /\b(?:eta|how long|how much|when|deliver|details?)\b/.test(q)) {
+    const drop = job.dropoffLabel || "the drop-off";
+    answer = `${label} is on ${job.code} ${job.title}, status ${job.status}${job.late ? ", late" : ""}. ETA ${job.etaMinutes} min to ${drop}. Deadline ${clockIst(job.deadline)}.`;
+  } else if (job) {
+    answer = `${label} is in ${place}, on ${job.id} ${job.code} ${job.title}, status ${job.status}. ETA ${job.etaMinutes} min. Signal is ${driver.stale ? "stale" : driver.quality}.`;
+  } else {
+    answer = `${label} is in ${place}, ${driver.paused ? "on a break" : driver.busy ? "reserved" : driver.stale ? "location outdated" : "free for a new job"}. Signal is ${driver.stale ? "stale" : driver.quality}.`;
+  }
+  assertCitedIds(pack, `${answer} ${driver.id}${job ? " " + job.id : ""}`);
+  return { status: "answered", source: "local-rules", answer, citedIds: [driver.id, ...(job ? [job.id] : [])], timeoutMs };
 }
 
 function asksBoard(q: string) {
@@ -210,8 +223,8 @@ function orderAnswer(pack: FactPack, order: FactPack["orders"][number], timeoutM
     answer = order.late
       ? `${order.code} ${order.title} is late. ${who ? who + " is on it." : "It is waiting for a driver."}`
       : `${order.code} ${order.title} is not late. Status ${order.status}${who ? ", driver " + who : ", waiting for a driver"}.`;
-  } else if (/\bstatus\b|\beta\b|\bdeadline\b/.test(q)) {
-    answer = `${order.code} ${order.title} is ${order.status}${order.late ? " and late" : ""}. ${who ? who + " is on it." : "It is waiting for a driver."} ETA ${order.etaMinutes} min. Pickup ${pickup}, drop ${going}.`;
+  } else if (/\bstatus\b|\beta\b|\bdeadline\b|\bhow long\b|\bhow much\b|\bwhen\b|\bdeliver/.test(q)) {
+    answer = `${order.code} ${order.title} is ${order.status}${order.late ? " and late" : ""}. ${who ? who + " is on it." : "It is waiting for a driver."} ETA ${order.etaMinutes} min. Pickup ${pickup}, drop ${going}. Deadline ${clockIst(order.deadline)}.`;
   } else if (who) {
     answer = `${who} is running ${order.code} ${order.title}, status ${order.status}. Pickup ${pickup}, drop ${going}.`;
   } else {
@@ -266,19 +279,17 @@ export function localRulesAnswer(pack: FactPack, question: string): CopilotAnswe
   const namedByName = driverFromName(pack, question);
   const namedDriver = namedId ?? namedByName?.id ?? null;
   const namedOrders = ordersFromQuestion(pack, question);
-  const preferDriver = Boolean(
-    namedId ||
-      (namedByName &&
-        (question.toLowerCase().includes((namedByName.name || "").toLowerCase()) ||
-          /\b(?:where|doing|status|who|driver)\b/.test(q))),
-  );
+  const orderTokens = new Set(namedOrders.flatMap((order) => words([order.title, order.merchant, order.customerName, order.pickupLabel, order.dropoffLabel].filter(Boolean).join(" "))));
+  const driverParts = new Set(words(namedByName?.name || ""));
+  const extraOrderHit = [...orderTokens].some((token) => token.length >= 4 && !driverParts.has(token) && words(question).includes(token));
+  const preferDriver = Boolean(namedId || (namedByName && !extraOrderHit));
 
   if (namedDriver && (preferDriver || !namedOrders.length)) {
     const driver = pack.drivers.find((row) => row.id === namedDriver);
     if (!driver) {
       return cannotAnswer(pack, timeoutMs, `${namedDriver} is not a driver on the live board.`);
     }
-    return driverAnswer(pack, driver, timeoutMs);
+    return driverAnswer(pack, driver, timeoutMs, question);
   }
 
   if (namedOrders.length === 1) {
@@ -295,14 +306,14 @@ export function localRulesAnswer(pack: FactPack, question: string): CopilotAnswe
     if (!driver) {
       return cannotAnswer(pack, timeoutMs, `${namedDriver} is not a driver on the live board.`);
     }
-    return driverAnswer(pack, driver, timeoutMs);
+    return driverAnswer(pack, driver, timeoutMs, question);
   }
 
   if (unknownPlace(pack, question, scope)) {
     return cannotAnswer(pack, timeoutMs, "That place is not a zone on the live Pune board.");
   }
 
-  if (/\blate\b|\bdelayed\b|\bdelay\b|overdue|needs attention/.test(q) && !/driver/.test(q)) {
+  if (/\blate\b|\bdelayed?\b|\bdelays\b|overdue|needs attention/.test(q) && !/driver/.test(q)) {
     const late = pack.orders.filter((order) => order.late && order.status !== "delivered" && inScope(order.zoneId, scope));
     const answer = late.length
       ? `Late orders in ${scope?.label??"Pune"}: ${late
@@ -329,6 +340,75 @@ export function localRulesAnswer(pack: FactPack, question: string): CopilotAnswe
     return { status: "answered", source: "local-rules", answer, citedIds: citedIds(answer), timeoutMs };
   }
 
+  if (asksEnroute(q) || /\bon trip\b|\brunning deliveries\b|\bpending pickups?\b/.test(q)) {
+    const moving = pack.orders.filter((order) => (/\bpending pickups?\b/.test(q) ? order.status === "assigned" : order.status === "picked_up") && order.driverId && (inScope(order.zoneId, scope) || inScope(pack.drivers.find((driver) => driver.id === order.driverId)?.zoneId, scope)));
+    const place = scope ? scope.label : "the Pune desk";
+    const rows = moving.slice(0, 12).map((order) => {
+      const driver = pack.drivers.find((row) => row.id === order.driverId);
+      const who = driver ? `${driver.name} ${driver.id}` : order.driverId;
+      const zone = driver?.zoneName ? ` in ${driver.zoneName}` : "";
+      return `${who} on ${order.code} ${order.title}${zone}, ETA ${order.etaMinutes} min`;
+    });
+    const label = /\bpending pickups?\b/.test(q) ? "Drivers waiting to pick up" : "Drivers en route";
+    const answer = moving.length
+      ? `${label} in ${place}: ${rows.join("; ")}${moving.length > rows.length ? "; and more" : ""}.`
+      : `No driver is ${/\bpending pickups?\b/.test(q) ? "waiting to pick up" : "en route"} in ${place}.`;
+    assertCitedIds(pack, `${answer} ${moving.slice(0, 12).flatMap((order) => [order.id, order.driverId]).join(" ")}`);
+    return {
+      status: "answered",
+      source: "local-rules",
+      answer,
+      citedIds: moving.slice(0, 12).flatMap((order) => [order.id, ...(order.driverId ? [order.driverId] : [])]),
+      timeoutMs,
+    };
+  }
+
+  if (/\bwaiting\b|\bunassigned\b|\bwithout (?:a )?driver\b|\bneed(?:s)? a driver\b|\bunallocated\b|\bpending\b/.test(q) && !asksDeadline) {
+    const waiting = pack.orders.filter((order) => order.status === "created" && inScope(order.zoneId, scope));
+    const place = scope ? scope.label : "the Pune desk";
+    const shown = waiting.slice(0, 8);
+    const answer = waiting.length
+      ? `${waiting.length} unassigned orders in ${place}: ${shown.map((order) => `${order.code} ${order.title}`).join("; ")}${waiting.length > shown.length ? "; and more" : ""}.`
+      : `No order is waiting for a driver in ${place}.`;
+    assertCitedIds(pack, `${answer} ${shown.map((order) => order.id).join(" ")}`);
+    return { status: "answered", source: "local-rules", answer, citedIds: shown.map((order) => order.id), timeoutMs };
+  }
+
+  if (/\b(?:busy|working|reserved|on a job|active jobs?)\b/.test(q) && !asksDeadline && !/\bfree\b|available|idle/.test(q)) {
+    const active = pack.orders.filter((order) => (order.status === "assigned" || order.status === "picked_up") && order.driverId && (inScope(order.zoneId, scope) || inScope(pack.drivers.find((driver) => driver.id === order.driverId)?.zoneId, scope)));
+    const place = scope ? scope.label : "the Pune desk";
+    const rows = active.slice(0, 12).map((order) => {
+      const driver = pack.drivers.find((row) => row.id === order.driverId);
+      return `${driver?.name ?? ""} ${order.driverId} on ${order.code} ${order.title}, ${order.status}, ETA ${order.etaMinutes} min`.trim();
+    });
+    const answer = active.length
+      ? `Active jobs in ${place}: ${rows.join("; ")}${active.length > rows.length ? "; and more" : ""}.`
+      : `No driver is on a job in ${place}.`;
+    assertCitedIds(pack, `${answer} ${active.slice(0, 12).flatMap((order) => [order.id, order.driverId]).join(" ")}`);
+    return { status: "answered", source: "local-rules", answer, citedIds: active.slice(0, 12).flatMap((order) => [order.id, ...(order.driverId ? [order.driverId] : [])]), timeoutMs };
+  }
+
+  if (/\bstale\b|\bsignals?\b|\bgps\b|location outdated|signals? are old|old signals?/.test(q)) {
+    const pool = pack.drivers.filter((driver) => driver.stale && inScope(driver.zoneId, scope));
+    const place = scope ? scope.label : "the Pune desk";
+    const sample = pool.slice(0, 8).map((driver) => `${driver.name ? driver.name + " " : ""}${driver.id}`);
+    const answer = pool.length
+      ? `${pool.length} stale GPS signals in ${place}: ${sample.join(", ")}${pool.length > sample.length ? ", and more" : ""}.`
+      : `No driver has a stale GPS signal in ${place}.`;
+    assertCitedIds(pack, answer);
+    return { status: "answered", source: "local-rules", answer, citedIds: citedIds(answer), timeoutMs };
+  }
+
+  if (/\bdelivered\b|\bcompleted\b/.test(q) && !asksDeadline) {
+    const done = pack.orders.filter((order) => order.status === "delivered" && inScope(order.zoneId, scope));
+    const shown = done.slice(0, 8);
+    const answer = done.length
+      ? `Delivered orders: ${shown.map((order) => `${order.code} ${order.title}${order.driverId ? " with " + order.driverId : ""}`).join("; ")}${done.length > shown.length ? "; and more" : ""}.`
+      : "No delivered order is on the live board.";
+    assertCitedIds(pack, `${answer} ${shown.flatMap((order) => [order.id, order.driverId]).join(" ")}`);
+    return { status: "answered", source: "local-rules", answer, citedIds: shown.flatMap((order) => [order.id, ...(order.driverId ? [order.driverId] : [])]), timeoutMs };
+  }
+
   if (asksBoard(q) && !asksDeadline) {
     const open = pack.orders.filter((order) => order.status !== "delivered" && inScope(order.zoneId, scope));
     const late = open.filter((order) => order.late);
@@ -340,28 +420,6 @@ export function localRulesAnswer(pack: FactPack, question: string): CopilotAnswe
     const answer = `The Pune desk has ${open.length} open orders, ${late.length} late, and ${free.length} free drivers. ${zones}.`;
     assertCitedIds(pack, answer);
     return { status: "answered", source: "local-rules", answer, citedIds: citedIds(answer), timeoutMs };
-  }
-
-  if (asksEnroute(q) && !asksDeadline) {
-    const moving = pack.orders.filter((order) => order.status === "picked_up" && order.driverId && (inScope(order.zoneId, scope) || inScope(pack.drivers.find((driver) => driver.id === order.driverId)?.zoneId, scope)));
-    const place = scope ? scope.label : "the Pune desk";
-    const rows = moving.slice(0, 12).map((order) => {
-      const driver = pack.drivers.find((row) => row.id === order.driverId);
-      const who = driver ? `${driver.name} ${driver.id}` : order.driverId;
-      const zone = driver?.zoneName ? ` in ${driver.zoneName}` : "";
-      return `${who} on ${order.code} ${order.title}${zone}`;
-    });
-    const answer = moving.length
-      ? `Drivers en route in ${place}: ${rows.join("; ")}${moving.length > rows.length ? "; and more" : ""}.`
-      : `No driver is en route in ${place}.`;
-    assertCitedIds(pack, `${answer} ${moving.slice(0, 12).flatMap((order) => [order.id, order.driverId]).join(" ")}`);
-    return {
-      status: "answered",
-      source: "local-rules",
-      answer,
-      citedIds: moving.slice(0, 12).flatMap((order) => [order.id, ...(order.driverId ? [order.driverId] : [])]),
-      timeoutMs,
-    };
   }
 
   const asksAssigned = /\bassigned\b|\bbusy\b|on a (?:job|delivery)/.test(q);
@@ -482,7 +540,7 @@ export function localRulesAnswer(pack: FactPack, question: string): CopilotAnswe
     return { status: "answered", source: "local-rules", answer, citedIds: [...scope.ids, ...shown.map((order) => order.id)], timeoutMs };
   }
 
-  if (scope && /\bdrivers?\b/.test(q) && !asksDeadline) {
+  if (scope && (/\bdrivers?\b|\beveryone\b|\bwho\b/.test(q)) && !asksDeadline) {
     const pool = pack.drivers.filter((driver) => inScope(driver.zoneId, scope));
     const rows = pool.slice(0, 12).map((driver) => `${driver.name} ${driver.id}${driver.busy ? ", assigned" : driver.paused ? ", on a break" : ", free"}`);
     const answer = pool.length
@@ -550,7 +608,7 @@ async function askModel(question: string, signal: AbortSignal): Promise<string> 
   return String(data.choices?.[0]?.message?.content ?? "").trim();
 }
 
-export async function answerCopilot(pack: FactPack, question: string): Promise<CopilotAnswer> {
+export async function answerCopilot(pack: FactPack, question: string, contextIds: string[] = []): Promise<CopilotAnswer> {
   const timeoutMs=copilotTimeoutMs();
   const unknown:CopilotAnswer=cannotAnswer(pack, timeoutMs, "That question is not one the desk can compute from the live board.");
   const zone=zoneFromQuestion(pack,question);
@@ -560,6 +618,14 @@ export async function answerCopilot(pack: FactPack, question: string): Promise<C
   if(/\bdrv-\d+/i.test(question) && !/\bdrv-\d{3}\b/i.test(question))return cannotAnswer(pack, timeoutMs, "Driver ids on this desk look like drv-014.");
   const local=localRulesAnswer(pack,question);
   if(local.status==="answered")return local;
+  const leftover=words(question).filter(word=>word.length>=4 && !ORDER_STOP.has(word));
+  const follow=/\b(?:eta|how long|how much|when|deliver|details?|where|status|it|that|this|order)\b/i.test(question);
+  if(follow && contextIds.length && leftover.length===0){
+    const driver=pack.drivers.find(row=>contextIds.includes(row.id));
+    if(driver)return driverAnswer(pack, driver, timeoutMs, question);
+    const order=pack.orders.find(row=>contextIds.includes(row.id));
+    if(order)return orderAnswer(pack, order, timeoutMs, question);
+  }
   if(!area && unknownPlace(pack, question, area))return cannotAnswer(pack, timeoutMs, "That place is not a zone on the live Pune board.");
   if(/\b(?:drv-|pn-)/i.test(question))return local;
   const normalized=zone

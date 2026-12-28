@@ -125,6 +125,18 @@ test("natural order, zone, and driver questions read the live pack",async()=>{
   assert.doesNotMatch(enroute.answer,/Meera Joshi/);
   const transit=await answerCopilot(snapshot,"Which drivers are en route?");
   assert.match(transit.answer,/Neha Kale drv-014/);
+  const details=await answerCopilot(snapshot,"Neha Kale order details");
+  assert.match(details.answer,/PN-2107/);
+  assert.match(details.answer,/ETA 12 min/);
+  const eta=await answerCopilot(snapshot,"how much eta for neha to deliver order?");
+  assert.equal(eta.status,"answered");
+  assert.match(eta.answer,/Neha Kale drv-014/);
+  assert.match(eta.answer,/ETA 12 min/);
+  const follow=await answerCopilot(snapshot,"how much eta?",["drv-014","ord-pn-2107"]);
+  assert.match(follow.answer,/ETA 12 min/);
+  const busy=await answerCopilot(snapshot,"Who is busy right now?");
+  assert.match(busy.answer,/Neha Kale|Meera Joshi/);
+  assert.doesNotMatch(busy.answer,/Pune desk has/);
   const pizza=await answerCopilot(snapshot,"Where is my pizza?");
   assert.equal(pizza.status,"unknown");
   assert.match(pizza.answer,/pizza/);

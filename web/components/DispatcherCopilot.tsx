@@ -108,12 +108,12 @@ function pause(ms:number,signal:AbortSignal) {
   });
 }
 
-async function requestAnswer(text:string, facts:FactPack|null, signal:AbortSignal, unknown:string):Promise<ChatTurn> {
+async function requestAnswer(text:string, facts:FactPack|null, signal:AbortSignal, unknown:string, contextIds:string[]=[]):Promise<ChatTurn> {
   const requested=/^(?:recommend|suggest|find) drivers for (.+?)\??$/i.exec(text);
   const order=facts?.orders.find(o=>o.code.toLowerCase()===requested?.[1].toLowerCase() || o.id===requested?.[1]);
   if(requested && order?.status!=="created") throw new Error("Choose an order that is still waiting for a driver.");
   const response=await fetch(order ? "/api/backend/dispatcher/orders/"+encodeURIComponent(order.id)+"/suggestions" : "/api/backend/dispatcher/copilot",
-    order ? {cache:"no-store",signal} : {method:"POST",signal,headers:{"Content-Type":"application/json"},body:JSON.stringify({question:text})});
+    order ? {cache:"no-store",signal} : {method:"POST",signal,headers:{"Content-Type":"application/json"},body:JSON.stringify({question:text,contextIds})});
   if(response.status===401) {
     window.dispatchEvent(new Event("fleet:unauthorized"));
     throw new Error("Sign in required.");
@@ -128,9 +128,7 @@ async function requestAnswer(text:string, facts:FactPack|null, signal:AbortSigna
       result:{status:"answered",source:"local-rules",answer,citedIds:[order.id,...candidates.map(row=>row.driverId)],timeoutMs:0}};
   }
   const explained=String(data.answer||"").replace(/^unknown:\s*/i,"").trim();
-  const shown=data.status==="unknown" || /^unknown\b/i.test(data.answer)
-    ? (explained && !/^unknown\.?$/i.test(explained) ? explained : unknown)
-    : data.answer;
+  const shown=explained && !/^unknown\.?$/i.test(explained) ? explained : unknown;
   return {...turn,text:shown,result:data};
 }
 
@@ -223,7 +221,8 @@ export function DispatcherCopilot({onOrder,account}:{onOrder:(id:string)=>void;a
     if(panel.current) panel.current.open=false;
     const timeout=window.setTimeout(()=>request.abort("timeout"),20000);
     try {
-      const [answer]=await Promise.all([requestAnswer(text,facts,signal,tx("copilotUnknown")),pause(reduced?0:750,signal)]);
+      const previous=[...turns].reverse().find(turn=>turn.role==="assistant" && turn.result?.citedIds?.length);
+      const [answer]=await Promise.all([requestAnswer(text,facts,signal,tx("copilotUnknown"),previous?.result?.citedIds??[]),pause(reduced?0:750,signal)]);
       clearTimeout(timeout);
       if(!reduced && !answer.ranking && answer.result?.status==="answered"){
         const parts=answer.text.split(" zone-")[0].match(/\S+\s*/g)??[];

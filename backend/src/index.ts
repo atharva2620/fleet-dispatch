@@ -377,7 +377,8 @@ async function start() {
     try {
       const pack = await buildFactPack(pool);
       const question = String(request.body?.question ?? "");
-      const result = await answerCopilot(pack, question);
+      const contextIds = Array.isArray(request.body?.contextIds) ? request.body.contextIds.map((id: unknown) => String(id)) : [];
+      const result = await answerCopilot(pack, question, contextIds);
       response.status(result.status === "timeout" ? 504 : 200).json(result);
     } catch (error) {
       const status = (error as Error & { status?: number }).status ?? 400;
