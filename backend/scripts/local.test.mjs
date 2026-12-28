@@ -60,7 +60,7 @@ test("reject invented drivers",()=>assert.throws(()=>assertCitedIds(pack,"drv-99
 test("parse spoken and typed minutes",()=>{
   for (const minutes of ["12","twelve"]) {
     const transcript="Traffic delay in Baner "+minutes+" minutes";
-    assert.deepEqual(structureTranscript(transcript),{type:"delay",delayMinutes:12,location:"Baner",transcript});
+    assert.deepEqual(structureTranscript(transcript),{type:"delay",location:"Kothrud",delayMinutes:12,location:"Baner",transcript});
   }
 });
 test("prefer a fresh fix given equal distance and slack",()=>{
@@ -158,7 +158,7 @@ const desk={...pack,
   orders:[job(2101,"Filter coffee",120),job(2110,"Lab samples",-30),job(2106,"Clinic papers",90,{status:"assigned",driverId:"drv-008"}),job(2108,"Phone screen replacement kit",-300,{status:"delivered",driverId:"drv-001",late:false})],
   zones:[{id:"zone-kothrud",name:"Kothrud",driverCount:3,orderCount:3}]};
 desk.ids={drivers:desk.drivers.map(d=>d.id),orders:desk.orders.map(o=>o.id),zones:["zone-kothrud"]};
-const past={delivered:[],created:[],audit:[{action:"reject",driverId:"drv-002",at:minutes(-1)}],
+const past={details:{},timeline:[],track:[],delivered:[],created:[],audit:[{action:"reject",actor:"drv-002",orderId:"ord-pn-2101",driverId:"drv-002",at:minutes(-1)}],
   notes:[{id:"n1",driverId:"drv-008",transcript:"Traffic jam, 12 minutes",type:"delay",delayMinutes:12,impact:[],at:minutes(0)}]};
 const say=(q,focus)=>answerCopilot(desk,q,focus,past);
 test("decisions and forecasts are computed from the desk",async()=>{
@@ -201,4 +201,40 @@ test("reworded questions reach the same calculations",async()=>{
   assert.match((await say("Who turned down offers?")).answer,/Ravi Patil/);
   assert.match((await say("Do we have enough drivers in Kothrud?")).answer,/Kothrud (?:should have enough|may run short)/);
   assert.equal((await say("What is the capital of France?")).status,"unknown");
+});
+
+const rich={...past,
+  details:{"ord-pn-2101":{value:145,fare:49,cash:false},"ord-pn-2110":{value:1500,fare:92,cash:true},"ord-pn-2106":{value:0,fare:72,cash:false},"ord-pn-2108":{value:1800,fare:119,cash:false}},
+  audit:[...past.audit,{action:"assign",actor:"dispatcher",orderId:"ord-pn-2106",driverId:"drv-008",at:minutes(-1)},{action:"assign_conflict",actor:"dispatcher2",orderId:"ord-pn-2101",driverId:"drv-008",at:minutes(0)}],
+  timeline:[{orderId:"ord-pn-2106",kind:"order.created",driverId:null,to:null,before:null,after:null,at:minutes(-9)},{orderId:"ord-pn-2106",kind:"assignment.accepted",driverId:"drv-008",to:null,before:null,after:null,at:minutes(-5)}],
+  track:[1,3,5,8,10].flatMap(ago=>[{driverId:"drv-001",ago,lat:18.511,lng:73.811},{driverId:"drv-002",ago,lat:18.53-ago*0.002,lng:73.84}])};
+const deep=(q,focus)=>answerCopilot(desk,q,focus,rich);
+test("conditions combine and forecasts explain their basis",async()=>{
+  for(const [q,expected] of [
+    ["Which available drivers are within 2 km of PN-2101 and have reliable GPS?",/^1 available driver .*\n- Asha Rao/],
+    ["Show orders with less than 15 minutes remaining and no assigned driver.",/^No open order matches/],
+    ["Find overdue orders worth more than ₹1,000.",/^1 order.*\n- PN-2110/],
+    ["Cash on delivery orders in Kothrud that are late",/^1 order.*\n- PN-2110/],
+    ["What happens if five drivers go offline simultaneously?",/2 waiting orders would have no driver/],
+    ["If Kothrud receives 20 new orders, can our current fleet handle them?",/^No\. 20 orders/],
+    ["Which drivers have remained stationary for the last 10 minutes?",/^1 driver .*\n- Asha Rao drv-001/],
+    ["Which two drivers are closest to each other?",/Asha Rao drv-001 and Meera Joshi drv-008/],
+    ["What is the total value of undelivered goods?",/₹1,645/],
+    ["How much cash is expected to be collected today?",/₹1,592/],
+    ["Has anyone attempted to assign the same driver twice?",/Meera Joshi drv-008: 2 attempts, 1 blocked/],
+    ["Which dispatcher made the most assignments today?",/^dispatcher made the most/],
+    ["Show me the complete lifecycle of PN-2106.",/Order created[\s\S]*Accepted by Meera Joshi/],
+    ["Who's chilling while orders are piling up?",/^2 drivers free in Pune while 2 orders wait/],
+    ["Kothrud mein kitne drivers free hain?",/^2 free drivers in Kothrud/],
+    ["Is PN-2110 late?",/^Yes\. PN-2110/],
+  ]){const answer=await deep(q);assert.equal(answer.status,"answered",q);assert.match(answer.answer,expected,q);}
+  for(const q of ["Why was PN-2106 assigned to this particular driver?","Why did drv-008 exceed the speed limit?","Why is PN-2106 marked as cancelled?","What rating did the customer give drv-008?","Which driver has an expired driving licence?","Tell me yesterday's weather-related delivery losses."])
+    assert.equal((await deep(q)).status,"unknown",q);
+});
+test("a list, its best driver and the alternatives stay in memory",async()=>{
+  let focus;
+  for(const [q,expected] of [["Show me all late orders.",/PN-2110/],["Which of these are unassigned?",/from that list[\s\S]*PN-2110/],["Who is closest to the most expensive one?",/Asha Rao drv-001 is the best choice for PN-2110/],
+    ["Why did you choose him?",/I chose Asha Rao/],["What about the second-best option?",/Option 2 .*Ravi Patil drv-002/],["Would choosing him improve the delivery time?",/^No\. It would take about/]]){
+    const answer=await deep(q,focus);assert.match(answer.answer,expected,q);focus=answer.focus;
+  }
 });

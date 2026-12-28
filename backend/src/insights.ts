@@ -3,35 +3,51 @@ import type { FactPack } from "./facts.js";
 import { predictRoadKm } from "./roadModel.js";
 import { dispatchScore, eligible } from "./suggest.js";
 
-type Driver = FactPack["drivers"][number];
-type Order = FactPack["orders"][number];
+export type Driver = FactPack["drivers"][number];
+export type Order = FactPack["orders"][number];
 
-export type Focus = { driverId?: string; orderId?: string };
+/** What the last answer was about, so follow-ups can refer to it. */
+export type Focus = { driverId?: string; orderId?: string; orderIds?: string[]; driverIds?: string[] };
 export type Offer = { orderId: string; code: string; title: string; driverId: string; driverName: string; version: string };
 export type Insight = { status: "answered" | "unknown"; answer: string; ids: string[]; focus?: Focus; offers?: Offer[] };
 
 export type DeskHistory = {
   delivered: { id: string; code: string; driverId: string | null; zoneName: string | null; createdAt: string; deliveredAt: string; deadline: string; sample: boolean; fare: number }[];
   created: { id: string; zoneId: string | null; at: string; sample: boolean }[];
-  audit: { action: string; driverId: string | null; at: string }[];
-  notes: { id: string; driverId: string; transcript: string; type: string; delayMinutes: number; impact: { id: string; code: string; before: number; after: number }[]; at: string }[];
+  audit: { action: string; actor: string; orderId: string | null; driverId: string | null; at: string }[];
+  notes: { id: string; driverId: string; transcript: string; type: string; location: string; delayMinutes: number; impact: { id: string; code: string; before: number; after: number }[]; at: string }[];
+  details: Record<string, { value: number; fare: number; cash: boolean;
+    quantity?: number; weight?: number; unitPrice?: number; proof?: boolean; photo?: boolean;
+    createdAt?: string; payment?: string; plate?: string; hasFare?: boolean; hasValue?: boolean }>;
+  timeline: { orderId: string; kind: string; driverId: string | null; to: string | null; before: number | null; after: number | null; at: string }[];
+  track: { driverId: string; ago: number; lat: number; lng: number }[];
 };
 
-export const EMPTY_HISTORY: DeskHistory = { delivered: [], created: [], audit: [], notes: [] };
+export const EMPTY_HISTORY: DeskHistory = { delivered: [], created: [], audit: [], notes: [], details: {}, timeline: [], track: [] };
 
-const MINUTE = 60_000;
+export const MINUTE = 60_000;
 const SPEED_KMH = 22;
-const STATUS: Record<string, string> = { created: "waiting for a driver", assigned: "assigned, not picked up yet", picked_up: "picked up", delivered: "delivered" };
+export const STATUS: Record<string, string> = { created: "waiting for a driver", assigned: "assigned, not picked up yet", picked_up: "picked up", delivered: "delivered" };
 
 export async function loadHistory(pool: pg.Pool): Promise<DeskHistory> {
-  const [orders, audit, notes] = await Promise.all([
+  const [orders, audit, notes, details, timeline, track] = await Promise.all([
     pool.query(`SELECT o.id, o.code, o.status, o.driver_id, o.created_at, o.updated_at, o.deadline,
         o.idempotency_key LIKE 'demo-%' AS sample, COALESCE((o.shipment->>'fare')::numeric, 0) AS fare, z.id AS zone_id, z.name AS zone_name
       FROM orders o LEFT JOIN zones z ON ST_Covers(z.geom, o.pickup_geom)
       WHERE o.created_at > now() - interval '3 days' OR o.updated_at > now() - interval '3 days'`),
-    pool.query("SELECT action, driver_id, created_at FROM audit_log ORDER BY created_at DESC LIMIT 5000"),
-    pool.query(`SELECT id, driver_id, transcript, note_type, delay_minutes, impact, created_at FROM voice_notes
+    pool.query("SELECT action, actor, order_id, driver_id, created_at FROM audit_log ORDER BY created_at DESC LIMIT 5000"),
+    pool.query(`SELECT id, driver_id, transcript, note_type, location, delay_minutes, impact, created_at FROM voice_notes
       WHERE created_at > now() - interval '3 days' ORDER BY created_at DESC, id`),
+    pool.query(`SELECT id, created_at, delivery_plate, delivery_photo IS NOT NULL AS proof,
+        package_photo IS NOT NULL AS photo, shipment->>'weight' AS weight, shipment->>'quantity' AS quantity,
+        shipment->>'unitPrice' AS price, shipment->>'payment' AS payment, shipment->>'fare' IS NOT NULL AS has_fare,
+        COALESCE((shipment->>'quantity')::numeric, 0) * COALESCE((shipment->>'unitPrice')::numeric, 0) AS value,
+        COALESCE((shipment->>'fare')::numeric, 0) AS fare, shipment->>'payment' = 'Cash on delivery' AS cash FROM orders`),
+    pool.query(`SELECT COALESCE(payload->>'orderId', entity_id) AS order_id, kind, payload, created_at FROM events
+      WHERE entity_type IN ('order', 'assignment') ORDER BY created_at DESC, seq DESC LIMIT 5000`),
+    pool.query(`SELECT d.id, m.ago, p.lat, p.lng FROM drivers d CROSS JOIN unnest(ARRAY[1,2,3,5,8,10,15,20,30]) AS m(ago)
+      CROSS JOIN LATERAL (SELECT lat, lng FROM driver_pings WHERE driver_id = d.id AND recorded_at <= now() - m.ago * interval '1 minute'
+        AND recorded_at > now() - (m.ago + 1) * interval '1 minute' ORDER BY recorded_at DESC LIMIT 1) p ORDER BY m.ago`),
   ]);
   const iso = (value: unknown) => new Date(value as string).toISOString();
   return {
@@ -40,23 +56,33 @@ export async function loadHistory(pool: pg.Pool): Promise<DeskHistory> {
       deliveredAt: iso(row.updated_at), deadline: iso(row.deadline), sample: row.sample, fare: Number(row.fare),
     })),
     created: orders.rows.map((row) => ({ id: row.id, zoneId: row.zone_id, at: iso(row.created_at), sample: row.sample })),
-    audit: audit.rows.map((row) => ({ action: row.action, driverId: row.driver_id, at: iso(row.created_at) })),
+    audit: audit.rows.map((row) => ({ action: row.action, actor: row.actor, orderId: row.order_id, driverId: row.driver_id, at: iso(row.created_at) })),
     notes: notes.rows.map((row) => ({
-      id: row.id, driverId: row.driver_id, transcript: row.transcript, type: row.note_type,
+      id: row.id, driverId: row.driver_id, transcript: row.transcript, type: row.note_type, location: row.location,
       delayMinutes: Number(row.delay_minutes), impact: row.impact ?? [], at: iso(row.created_at),
     })),
+    details: Object.fromEntries(details.rows.map((row) => [row.id, { value: Number(row.value), fare: Number(row.fare), cash: Boolean(row.cash),
+      quantity: row.quantity == null ? undefined : Number(row.quantity), weight: row.weight == null ? undefined : Number(row.weight),
+      unitPrice: row.price == null ? undefined : Number(row.price), proof: row.proof, photo: row.photo,
+      createdAt: row.created_at.toISOString(), payment: row.payment, plate: row.delivery_plate,
+      hasValue: row.quantity != null && row.price != null, hasFare: row.has_fare }])),
+    timeline: timeline.rows.reverse().map((row) => ({
+      orderId: row.order_id, kind: row.kind, driverId: row.payload.driverId ?? null, to: row.payload.to ?? null,
+      before: row.payload.before ?? null, after: row.payload.after ?? null, at: iso(row.created_at),
+    })),
+    track: track.rows.map((row) => ({ driverId: row.id, ago: Number(row.ago), lat: Number(row.lat), lng: Number(row.lng) })),
   };
 }
 
-const clock = (time: number) => new Date(time).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" }) + " IST";
+export const clock = (time: number) => new Date(time).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" }) + " IST";
 const dayKey = (time: number) => new Date(time).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
-const named = (driver: Driver) => `${driver.name ? driver.name + " " : ""}${driver.id}`;
-const titled = (order: Order) => `${order.code} ${order.title}`;
-const list = (rows: string[]) => rows.map((row) => `\n- ${row}`).join("");
-const travel = (aLat: number, aLng: number, bLat: number, bLng: number) => Math.max(1, Math.round((predictRoadKm(aLat, aLng, bLat, bLng) / SPEED_KMH) * 60));
-const located = (driver: Driver | undefined): driver is Driver => Boolean(driver?.updatedAt) && Number.isFinite(driver?.lat) && Number.isFinite(driver?.lng);
-const active = (order: Order) => order.status === "assigned" || order.status === "picked_up";
+export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+export const named = (driver: Driver) => `${driver.name ? driver.name + " " : ""}${driver.id}`;
+export const titled = (order: Order) => `${order.code} ${order.title}`;
+export const list = (rows: string[]) => rows.map((row) => `\n- ${row}`).join("");
+export const travel = (aLat: number, aLng: number, bLat: number, bLng: number) => Math.max(1, Math.round((predictRoadKm(aLat, aLng, bLat, bLng) / SPEED_KMH) * 60));
+export const located = (driver: Driver | undefined): driver is Driver => Boolean(driver?.updatedAt) && Number.isFinite(driver?.lat) && Number.isFinite(driver?.lng);
+export const active = (order: Order) => order.status === "assigned" || order.status === "picked_up";
 
 export function liveEta(pack: FactPack, history: DeskHistory, order: Order) {
   const driver = pack.drivers.find((row) => row.id === order.driverId);
@@ -70,7 +96,17 @@ export function liveEta(pack: FactPack, history: DeskHistory, order: Order) {
   return { minutes: travel(driver.lat, driver.lng, order.dropoffLat, order.dropoffLng) + reported, live: true };
 }
 
-function rank(pack: FactPack, order: Order, now: number, exclude = "") {
+export const isSameDay = (a: number, b: number) => dayKey(a) === dayKey(b);
+export const timing = (slack: number) => (slack >= 0 ? `${Math.floor(slack)} min to spare` : `about ${Math.ceil(-slack)} min late`);
+export const jobOf = (pack: FactPack, id: string) => pack.orders.find((row) => row.driverId === id && active(row));
+
+export function urgency(pack: FactPack, history: DeskHistory, row: Order, now: number) {
+  const best = row.status === "created" ? rank(pack, row, now)[0] : undefined;
+  const need = row.status === "created" ? (best?.pickup ?? 0) + row.etaMinutes : liveEta(pack, history, row).minutes;
+  return { order: row, best, need, slack: (Date.parse(row.deadline) - now) / MINUTE - need };
+}
+
+export function rank(pack: FactPack, order: Order, now: number, exclude = "") {
   const holder = order.status === "picked_up" ? pack.drivers.find((row) => row.id === order.driverId) : undefined;
   const [lat, lng] = located(holder) ? [holder.lat, holder.lng] : [order.pickupLat, order.pickupLng];
   return pack.drivers
@@ -137,7 +173,7 @@ export function insight(pack: FactPack, history: DeskHistory, request: InsightRe
   const inZone = (id: string | null) => !zoneIds || (id !== null && zoneIds.includes(id));
   const open = pack.orders.filter((row) => row.status !== "delivered" && inZone(row.zoneId));
   const waiting = open.filter((row) => row.status === "created");
-  const jobOf = (id: string) => pack.orders.find((row) => row.driverId === id && active(row));
+  const measured = (row: Order) => urgency(pack, history, row, now);
   const driverName = (id: string | null) => { const row = pack.drivers.find((d) => d.id === id); return row ? named(row) : id ?? "Unknown driver"; };
   const isToday = (iso: string) => dayKey(Date.parse(iso)) === dayKey(now);
   const todayNotes = history.notes.filter((note) => isToday(note.at));
@@ -149,13 +185,6 @@ export function insight(pack: FactPack, history: DeskHistory, request: InsightRe
     if (match) return Number(match[1]) * (match[2] === "min" ? 1 : 60);
     return /half (?:an )?hour/.test(q) ? 30 : /\bhour\b/.test(q) ? 60 : 30;
   };
-  const urgency = (row: Order) => {
-    const best = row.status === "created" ? rank(pack, row, now)[0] : undefined;
-    const need = row.status === "created" ? (best?.pickup ?? 0) + row.etaMinutes : liveEta(pack, history, row).minutes;
-    return { order: row, best, need, slack: (Date.parse(row.deadline) - now) / MINUTE - need };
-  };
-  const timing = (slack: number) => slack >= 0 ? `${Math.floor(slack)} min to spare` : `about ${Math.ceil(-slack)} min late`;
-
   // Facts this desk does not record.
   if (/\bcancel/.test(q) && /\b(?:why|reason|who)\b/.test(q)) {
     const premise = order ? `${titled(order)} is not cancelled. It is ${STATUS[order.status]}. ` : "";
@@ -179,7 +208,7 @@ export function insight(pack: FactPack, history: DeskHistory, request: InsightRe
   }
   const command = q.match(/^(?:please\s+|can you\s+|could you\s+|now\s+|go ahead and\s+)*(assign|reassign|re-assign|allocate|offer|give|dispatch)\b/)?.[1];
   if (command?.startsWith("re")) {
-    const risky = (order && request.explicit ? [order] : open).map(urgency).filter((row) => (order && request.explicit) || row.slack < 0 || row.order.late);
+    const risky = (order && request.explicit ? [order] : open).map(measured).filter((row) => (order && request.explicit) || row.slack < 0 || row.order.late);
     const locked = risky.filter((row) => row.order.status !== "created");
     const free = risky.filter((row) => row.order.status === "created");
     if (!risky.length) return reply("No open delivery is currently projected to miss its deadline, so there is nothing to reassign.");
@@ -207,7 +236,7 @@ export function insight(pack: FactPack, history: DeskHistory, request: InsightRe
   if (/\bvoice\b|\b(?:latest|last|recent) (?:note|report)\b/.test(q)) {
     const note = history.notes[0];
     if (!note) return reply("No voice note has been received in the last three days.");
-    const job = jobOf(note.driverId);
+    const job = jobOf(pack, note.driverId);
     const changed = note.impact.map((row) => `${row.code}: ETA ${row.before} to ${row.after} min`);
     return reply(`The latest voice note is from ${driverName(note.driverId)} at ${clock(Date.parse(note.at))}: "${note.transcript}"\n${changed.length ? `It changed ${plural(changed.length, "order")}:${list(changed)}` : `It affects no orders. No ETA was changed${job ? `, although this driver is on ${titled(job)}` : " and this driver has no active job"}.`}`,
       [note.driverId, ...note.impact.map((row) => row.id), job?.id], { focus: { driverId: note.driverId, orderId: note.impact[0]?.id ?? job?.id } });
@@ -217,7 +246,7 @@ export function insight(pack: FactPack, history: DeskHistory, request: InsightRe
     if (!incidents.length) return reply("No breakdown or puncture has been reported today.");
     const ids: (string | null | undefined)[] = [];
     const lines = incidents.map((note) => {
-      const job = jobOf(note.driverId);
+      const job = jobOf(pack, note.driverId);
       ids.push(note.driverId, job?.id);
       if (!job) return `${driverName(note.driverId)}: "${note.transcript}" No active order, so nobody needs replacing`;
       const options = rank(pack, job, now, note.driverId).slice(0, 3);
@@ -295,10 +324,10 @@ export function insight(pack: FactPack, history: DeskHistory, request: InsightRe
     const horizon = minutesAsked();
     const end = now + horizon * MINUTE;
     const overdue = open.filter((row) => row.late);
-    const rest = open.filter((row) => !row.late && Date.parse(row.deadline) <= end).map(urgency);
+    const rest = open.filter((row) => !row.late && Date.parse(row.deadline) <= end).map(measured);
     const certain = rest.filter((row) => row.slack < 0);
     const avoidable = rest.filter((row) => row.slack >= 0 && row.order.status === "created");
-    return reply(`${plural(certain.length + avoidable.length, "more order")} could become late in the next ${horizon} min, on top of ${overdue.length} already late.${list([
+    return reply(`${certain.length + avoidable.length ? plural(certain.length + avoidable.length, "more order") : "No more orders"} could become late in the next ${horizon} min, on top of ${overdue.length} already late.${list([
       ...overdue.map((row) => `${titled(row)}: already late, ${STATUS[row.status]}`),
       ...certain.map((row) => `${titled(row.order)}: projected ${timing(row.slack)}`),
       ...avoidable.map((row) => `${titled(row.order)}: avoidable if a driver is assigned by ${clock(now + row.slack * MINUTE)}`),
@@ -308,7 +337,7 @@ export function insight(pack: FactPack, history: DeskHistory, request: InsightRe
     const focus = { orderId: order.id, driverId: order.driverId ?? undefined };
     if (order.status === "delivered") return reply(`${titled(order)} has already been delivered.`, [order.id], { focus });
     if (order.late) return reply(`0%. ${titled(order)} already passed its deadline of ${clock(Date.parse(order.deadline))}.`, [order.id], { focus });
-    const row = urgency(order);
+    const row = measured(order);
     if (order.status === "created" && !row.best) return missing(`${titled(order)} has no driver and none is available, so I cannot estimate its arrival.`, [order.id], { focus });
     const recent = history.notes.filter((note) => note.driverId === order.driverId && !note.impact.length && now - Date.parse(note.at) < 60 * MINUTE).reduce((sum, note) => sum + note.delayMinutes, 0);
     const slack = row.slack - recent;
@@ -324,30 +353,30 @@ export function insight(pack: FactPack, history: DeskHistory, request: InsightRe
   if (/\bpriorit|\burgent|\bcritical\b|\bfocus on\b/.test(q)) {
     const words: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5 };
     const asked = q.match(/\b(\d|one|two|three|four|five)\b/)?.[1] ?? "three";
-    const top = open.map(urgency).sort((a, b) => a.slack - b.slack).slice(0, words[asked] ?? Number(asked));
+    const top = open.map(measured).sort((a, b) => a.slack - b.slack).slice(0, words[asked] ?? Number(asked));
     if (!top.length) return reply("There is no open order to prioritize.");
     return reply(`Handle these first, in this order:${list(top.map((row) => `${titled(row.order)}: ${row.order.late ? `overdue since ${clock(Date.parse(row.order.deadline))}` : `due ${clock(Date.parse(row.order.deadline))}, ${timing(row.slack)}`}. ${row.order.status === "created" ? `No driver yet${row.best ? `; best option ${named(row.best.driver)}, ${row.best.pickup} min from pickup` : ""}` : `With ${driverName(row.order.driverId)}`}`))}\nRanked by time left after travel to pickup and the delivery trip.`, top.flatMap((row) => [row.order.id, row.order.driverId ?? row.best?.driver.id]), { focus: { orderId: top[0].order.id } });
   }
   if (driver && order && (/\bif\b|\baffect|\bimpact|\bhappens?\b/.test(q))) return impact(driver, order);
   if (/\boptimi[sz]/.test(q) || (/\bassign(?:ments?|ing)?\b/.test(q) && /\b(?:all|every|simultaneous\w*)\b/.test(q) && /\b(?:pending|waiting|unassigned|orders)\b/.test(q))) return optimise();
   if (/\breplac|\btake over\b|\bcover for\b|\bsubstitut|\balternatives?\b|\binstead of\b|\bswap\b/.test(q) && (driver || order)) {
-    const job = order && active(order) ? order : driver ? jobOf(driver.id) : undefined;
+    const job = order && active(order) ? order : driver ? jobOf(pack, driver.id) : undefined;
     if (!job) return reply(`${driver ? named(driver) : order!.code} has no active job, so no replacement is needed.`, [driver?.id, order?.id], { focus: { driverId: driver?.id, orderId: order?.id } });
     const options = rank(pack, job, now, job.driverId ?? "").slice(0, 3);
     return reply(`${options.length ? `Best replacements for ${driverName(job.driverId)} on ${titled(job)}` : `No free driver can replace ${driverName(job.driverId)} on ${titled(job)}`}${options.length ? ":" + list(options.map((row) => `${named(row.driver)}: ${row.km.toFixed(1)} km, about ${row.pickup} min to the ${job.status === "picked_up" ? "current driver for a handover" : "pickup"}`)) : "."}\nThe desk cannot move a job after an offer is sent, so this needs a call to both drivers.`, [job.id, job.driverId, ...options.map((row) => row.driver.id)], { focus: { driverId: job.driverId ?? undefined, orderId: job.id } });
   }
   if ((/\b(?:best|ideal|optimal|suitable|nearest|closest|recommend\w*)\b|\bright (?:driver|choice|person)\b/.test(q) && /\bdrivers?\b|\bwho\b|\bchoice\b/.test(q)) || (order && /\bwho (?:can|should|could)\b/.test(q))) {
-    const target = order && order.status === "created" ? order : request.explicit && order ? undefined : waiting.map(urgency).sort((a, b) => a.slack - b.slack)[0]?.order;
+    const target = order && order.status === "created" ? order : request.explicit && order ? undefined : waiting.map(measured).sort((a, b) => a.slack - b.slack)[0]?.order;
     if (!target) return reply(order ? `${titled(order)} is ${STATUS[order.status]}${order.driverId ? ` with ${driverName(order.driverId)}` : ""}.` : "No order is waiting for a driver.", [order?.id, order?.driverId]);
     const ranked = rank(pack, target, now);
     const options = (/near|clos/.test(q) ? [...ranked].sort((a, b) => a.km - b.km) : ranked).slice(0, 3);
     if (!options.length) return missing(`No available driver can take ${target.code} right now.`, [target.id]);
     const done = (id: string) => history.delivered.filter((row) => row.driverId === id && isToday(row.deliveredAt)).length;
-    return reply(`${named(options[0].driver)} is the best choice for ${titled(target)}${target === order ? "" : ", the most urgent waiting order"}.${list(options.map((row) => `${named(row.driver)}: ${row.km.toFixed(1)} km, ${row.pickup} min to pickup, no active job, ${done(row.driver.id)} delivered today, ${target.late ? "deadline already passed" : timing(row.slack)}`))}`, [target.id, ...options.map((row) => row.driver.id)], { focus: { orderId: target.id, driverId: options[0].driver.id } });
+    return reply(`${named(options[0].driver)} is the best choice for ${titled(target)}${target === order ? "" : ", the most urgent waiting order"}.${list(options.map((row) => `${named(row.driver)}: ${row.km.toFixed(1)} km, ${row.pickup} min to pickup, no active job, ${done(row.driver.id)} delivered today, ${target.late ? "deadline already passed" : timing(row.slack)}`))}`, [target.id, ...options.map((row) => row.driver.id)], { focus: { orderId: target.id, driverId: options[0].driver.id, driverIds: options.map((row) => row.driver.id) } });
   }
 
   // Follow-ups about one driver or order.
-  const subject = order && (request.explicit || !driver) ? order : driver ? jobOf(driver.id) : order;
+  const subject = order && (request.explicit || !driver) ? order : driver ? jobOf(pack, driver.id) : order;
   if ((driver || order) && /\beta\b|\bhow long\b|\bwhen\b|\bfinish|\bwhat time\b|\barriv|\bhow much time\b/.test(q)) {
     if (!subject) return reply(`${named(driver!)} has no active job, so there is no finish time.`, [driver!.id], { focus: { driverId: driver!.id } });
     const focus = { orderId: subject.id, driverId: subject.driverId ?? undefined };
@@ -361,14 +390,14 @@ export function insight(pack: FactPack, history: DeskHistory, request: InsightRe
     ])}`, [subject.id, subject.driverId], { focus });
   }
   if (driver && /\bassignment\b|\bcurrent (?:job|order|task|delivery)\b|\bworking on\b|\bcarrying\b|\border details?\b/.test(q)) {
-    const job = jobOf(driver.id);
+    const job = jobOf(pack, driver.id);
     if (!job) return reply(`${named(driver)} has no active job.`, [driver.id], { focus: { driverId: driver.id } });
     return reply(`${named(driver)} is on ${titled(job)}.${list([`Status: ${STATUS[job.status]}`, `From ${job.pickupLabel ?? "pickup"} to ${job.dropoffLabel ?? "drop-off"}`, `Customer: ${job.customerName ?? "not recorded"}`, `ETA ${liveEta(pack, history, job).minutes} min, deadline ${clock(Date.parse(job.deadline))}`])}`, [driver.id, job.id], { focus: { driverId: driver.id, orderId: job.id } });
   }
   return null;
 
   function plan(orders: Order[]) {
-    const sorted = orders.map(urgency).sort((a, b) => a.slack - b.slack).map((row) => row.order);
+    const sorted = orders.map(measured).sort((a, b) => a.slack - b.slack).map((row) => row.order);
     const drivers = pack.drivers.filter(eligible);
     const chosen = sorted.slice(0, drivers.length);
     if (!chosen.length) return { text: orders.length ? "\nNo driver is available for the waiting orders." : "", offers: [] as Offer[], ids: [] as string[], minutes: 0 };
@@ -389,7 +418,7 @@ export function insight(pack: FactPack, history: DeskHistory, request: InsightRe
   function impact(who: Driver, target: Order): Insight {
     const focus = { driverId: who.id, orderId: target.id };
     if (target.status !== "created") return reply(`${titled(target)} is already ${STATUS[target.status]}${target.driverId ? ` with ${driverName(target.driverId)}` : ""}, so it cannot be offered to ${named(who)}.`, [who.id, target.id, target.driverId], { focus });
-    const job = jobOf(who.id);
+    const job = jobOf(pack, who.id);
     const ranked = rank(pack, target, now, who.id);
     const better = ranked[0] ? `${named(ranked[0].driver)} is free and ${ranked[0].pickup} min from the pickup` : "No other driver is free";
     if (job) {

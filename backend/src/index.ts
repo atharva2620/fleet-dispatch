@@ -378,7 +378,10 @@ async function start() {
     try {
       const pack = await buildFactPack(pool);
       const question = String(request.body?.question ?? "");
+      const ids = (value: unknown) => (Array.isArray(value) ? value.filter((id): id is string => typeof id === "string").slice(0, 200) : undefined);
       const focus = {
+        orderIds: ids(request.body?.focus?.orderIds),
+        driverIds: ids(request.body?.focus?.driverIds),
         driverId: typeof request.body?.focus?.driverId === "string" ? request.body.focus.driverId : undefined,
         orderId: typeof request.body?.focus?.orderId === "string" ? request.body.focus.orderId : undefined,
       };

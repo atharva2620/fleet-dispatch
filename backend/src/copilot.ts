@@ -1,6 +1,7 @@
 import { classify, closestTopic } from "./intent.js";
 import { assertCitedIds, citedIds, type FactPack } from "./facts.js";
 import { EMPTY_HISTORY, insight, liveEta, type DeskHistory, type Focus, type Offer } from "./insights.js";
+import { reason, select, superlative, toEnglish } from "./reasoning.js";
 
 export type CopilotAnswer = {
   status: "answered" | "unknown" | "timeout";
@@ -636,12 +637,14 @@ function answerLocally(pack: FactPack, question: string, focus: Focus, history: 
   const follows = !explicit && (PRONOUN.test(question) || short);
   const scope = scopeFromQuestion(pack, question);
   const driver = askedDriver ?? (follows ? pack.drivers.find((row) => row.id === focus.driverId) : undefined);
-  const order = askedOrder ?? (follows ? pack.orders.find((row) => row.id === focus.orderId) : undefined);
+  const pointed = code ? undefined : superlative(pack, history, question, focus);
+  const order = pointed ?? askedOrder ?? (follows ? pack.orders.find((row) => row.id === focus.orderId) : undefined);
 
-  const found = insight(pack, history, { question: meaning ? `${meaning} ${question}` : question, driver, order, explicit, zoneIds: scope?.ids });
+  const request = { question: meaning ? `${meaning} ${question}` : question, driver, order, explicit: explicit || Boolean(pointed), zoneIds: scope?.ids };
+  const found = reason(pack, history, request, focus) ?? insight(pack, history, request) ?? select(pack, history, request, focus);
   if (found) {
     assertCitedIds(pack, `${found.answer} ${found.ids.join(" ")}`);
-    return { status: found.status, source: "local-rules", answer: found.answer, citedIds: found.ids, timeoutMs, focus: found.focus, offers: found.offers?.length ? found.offers : undefined };
+    return { status: found.status, source: "local-rules", answer: found.answer, citedIds: found.ids, timeoutMs, focus: found.focus && { ...found.focus, orderIds: found.focus.orderIds ?? focus.orderIds }, offers: found.offers?.length ? found.offers : undefined };
   }
   const subject = follows ? (driver?.id ?? order?.code) : undefined;
   const live = { ...pack, orders: pack.orders.map((row) => ({ ...row, etaMinutes: liveEta(pack, history, row).minutes })) };
@@ -651,8 +654,9 @@ function answerLocally(pack: FactPack, question: string, focus: Focus, history: 
   return answer;
 }
 
-export async function answerCopilot(pack: FactPack, question: string, focus: Focus = {}, history: DeskHistory = EMPTY_HISTORY): Promise<CopilotAnswer> {
+export async function answerCopilot(pack: FactPack, asked: string, focus: Focus = {}, history: DeskHistory = EMPTY_HISTORY): Promise<CopilotAnswer> {
   const timeoutMs = copilotTimeoutMs();
+  const question = toEnglish(asked);
   const local = answerLocally(pack, question, focus, history);
   // A refusal that names a missing record or field is final. Only unrecognized wording is worth another try.
   if (!local.unmatched) return local;

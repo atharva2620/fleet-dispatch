@@ -18,7 +18,7 @@ type CopilotAnswer = {
   offers?: Offer[];
 };
 
-type Focus = {driverId?:string; orderId?:string};
+type Focus = {driverId?:string; orderId?:string; orderIds?:string[]; driverIds?:string[]};
 type Offer = {orderId:string; code:string; title:string; driverId:string; driverName:string; version:string};
 
 type Candidate = {driverId:string; distanceKm:number; reasons:string[]};
@@ -141,7 +141,7 @@ async function requestAnswer(text:string, facts:FactPack|null, signal:AbortSigna
     const candidates:Candidate[]=data.suggestions;
     const answer=candidates.length ? "Top drivers for "+order.code+": "+candidates.map(row=>row.driverId+" — "+row.reasons.join(", ")).join("; ") : "No eligible drivers are available.";
     return {...turn,text:answer,ranking:{orderId:order.id,code:order.code,candidates},
-      result:{status:"answered",source:"local-rules",answer,citedIds:[order.id,...candidates.map(row=>row.driverId)],timeoutMs:0,focus:{orderId:order.id,driverId:candidates[0]?.driverId}}};
+      result:{status:"answered",source:"local-rules",answer,citedIds:[order.id,...candidates.map(row=>row.driverId)],timeoutMs:0,focus:{orderId:order.id,driverId:candidates[0]?.driverId,driverIds:candidates.map(row=>row.driverId)}}};
   }
   const explained=String(data.answer||"").replace(/^unknown:\s*/i,"").trim();
   const shown=explained && !/^unknown\.?$/i.test(explained) ? explained : unknown;

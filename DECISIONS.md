@@ -35,10 +35,19 @@ The dispatcher map uses Leaflet and OpenStreetMap tiles. No paid map service is 
 
 Copilot answers and driver suggestions read one PostGIS fact pack of drivers, orders, zones, ETAs, and deadlines. An answer may cite only ids from that pack. If a needed row is missing, the copilot returns `unknown`.
 
-## Local classification, grounded answers
+## Local reasoning, grounded answers
 
-A nearest-centroid classifier compares weighted question terms with six small sets of examples. It recognizes board, availability, late, deadline, signal and waiting intents. A direct ID lookup or deterministic rule covers explicit records. If configured, an optional provider receives an ambiguous question and can only return an allowlisted intent. The backend computes counts and deadlines from the live pack. A named Pune zone is matched directly. North, south, east, west, and central Zone are resolved from the live zone centroids, then answered from drivers currently in those zones. Unrecognized locations and unsupported intents can return unknown. The answer `source` is `local-rules` unless that optional provider actually classified the question. This limits open-ended language coverage but avoids trusting generated numbers and keeps the default usable with no key.
+Options considered:
 
+- **A language model answers directly.** It handles any wording. It also needs a paid or rate-limited key, adds seconds per question, and can invent orders or reasons.
+- **A language model writes SQL.** It is flexible, but a wrong query returns a confident wrong answer.
+- **Local rules compute the answer from live rows.** This is the choice. It runs without a key, gives the same result for the same data, and can be tested. The cost is that unusual wording can still be missed.
+
+Copilot resolves the driver, order and zone in a question, then calculates the answer from PostGIS rows, the audit log, events, voice notes and recent GPS positions. Conditions such as distance, GPS quality, value, status and time left combine freely. The previous answer's driver, order and list are kept for follow-ups. A question no rule recognizes is matched to the closest example. If a model key is set, the model may only reword that question. It never supplies a fact.
+
+Arrival chances and shortages are estimates and say so. They use distance, deadlines and the last hour of orders, and are not calibrated on past deliveries. Data the desk does not store, such as fuel, ratings or cancellation reasons, is reported as not recorded.
+
+Assignment requests return a proposal. The offer uses the normal assign endpoint and lock, after the dispatcher confirms.
 
 ## Dispatcher confirms assignment
 
