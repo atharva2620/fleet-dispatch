@@ -199,7 +199,7 @@ export function insight(pack: FactPack, history: DeskHistory, request: InsightRe
     const targets = order && request.explicit ? [order] : /overdue|late|delayed/.test(q) ? open.filter((row) => row.late) : [];
     return missing(`Nothing was cancelled. This desk has no cancel action.${targets.length ? ` These are the orders you mean:${list(targets.map((row) => `${titled(row)}, ${STATUS[row.status]}, due ${clock(Date.parse(row.deadline))}`))}` : ""}`, targets.map((row) => row.id));
   }
-  const command = q.match(/^(?:please\s+|can you\s+|could you\s+|now\s+|go ahead and\s+)*(assign|reassign|re-assign|allocate|offer|give|dispatch)\b/)?.[1];
+  const command = q.match(/^(?:please\s+|can you\s+|could you\s+|now\s+|go ahead and\s+)*(assign|reassign|re-assign|allocate|offer|give(?!\s+(?:me|us)\b)|dispatch)\b/)?.[1];
   if (command?.startsWith("re")) {
     const risky = (order && request.explicit ? [order] : open).map(measured).filter((row) => (order && request.explicit) || row.slack < 0 || row.order.late);
     const locked = risky.filter((row) => row.order.status !== "created");

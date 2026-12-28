@@ -1,3 +1,4 @@
+import { overview } from "./overview.js";
 import { classify, closestTopic } from "./intent.js";
 import { assertCitedIds, citedIds, type FactPack } from "./facts.js";
 import { EMPTY_HISTORY, insight, liveEta, type DeskHistory, type Focus, type Offer } from "./insights.js";
@@ -448,11 +449,8 @@ export function localRulesAnswer(pack: FactPack, question: string): CopilotAnswe
     return { status: "answered", source: "local-rules", answer, citedIds: [...new Set([...(scope?.ids ?? []), ...citedIds(answer)])], timeoutMs };
   }
 
-  if (asksDeadline && !scope) {
-    return cannotAnswer(pack, timeoutMs, "Name a live zone, or North, South, East, West, or Central Zone, to check deadlines.");
-  }
-
-  if (asksDeadline && scope) {
+  if (asksDeadline) {
+    const scope = scopeFromQuestion(pack, question) ?? { ids: pack.zones.map((zone) => zone.id), label: "Pune", named: false };
     const drivers = pack.drivers.filter((driver) => inScope(driver.zoneId, scope));
     if (drivers.some((driver) => !driver.updatedAt)) {
       return cannotAnswer(pack, timeoutMs, `Live location is missing for a driver in ${scope.label}.`, scope.ids);
@@ -483,16 +481,22 @@ export function localRulesAnswer(pack: FactPack, question: string): CopilotAnswe
         timeoutMs,
       };
     }
+    const left = (order: FactPack["orders"][number]) => Math.round((Date.parse(order.deadline) - now) / 60_000);
+    const running = drivers.flatMap((driver) => pack.orders
+      .filter((order) => order.driverId === driver.id && order.status !== "delivered" && !misses.some((row) => row.orderId === order.id))
+      .map((order) => `\n- ${driver.name} ${driver.id} on ${order.code} ${order.title}: ETA ${order.etaMinutes} min, ${left(order)} min left`));
+    const unassigned = pack.orders.filter((order) => order.status === "created" && inScope(order.zoneId, scope) && willMissDeadline(order, now));
+    const extra = `${running.length ? `\nOn track:${running.join("")}` : ""}${unassigned.length ? `\nAt risk with no driver yet: ${unassigned.slice(0, 5).map((order) => `${order.code} ${order.title}`).join("; ")}.` : ""}`;
     if (misses.length === 0) {
-      const place = scope.named ? scope.ids[0] : scope.label;
-      const answer = `No live assigned driver in ${place} will miss a deadline.`;
+      const place = scope.label;
+      const answer = `No live assigned driver in ${place} will miss a deadline.${extra}`;
       assertCitedIds(pack, answer);
       return { status: "answered", source: "local-rules", answer, citedIds: scope.ids, timeoutMs };
     }
     const place = scope.named ? scope.ids[0] : scope.label;
     const answer = `Drivers in ${place} who will miss a deadline: ${misses
       .map((row) => `${row.driverId} on ${row.orderId}`)
-      .join("; ")}.`;
+      .join("; ")}.` + extra;
     assertCitedIds(pack, answer);
     return {
       status: "answered",
@@ -668,19 +672,28 @@ export async function answerCopilot(pack: FactPack, asked: string, focus: Focus 
   if (local.status === "answered") return local;
 
   const area = scopeFromQuestion(pack, question);
+  const broad = (anything: boolean): CopilotAnswer | null => {
+    const found = overview(pack, history, question, area?.ids, anything);
+    if (!found) return null;
+    assertCitedIds(pack, `${found.answer} ${found.ids.join(" ")}`);
+    return { status: found.status, source: "local-rules", answer: found.answer, citedIds: found.ids, timeoutMs, focus: found.focus };
+  };
+  const subject = broad(false);
+  if (subject) return subject;
   const intent = classify(question.toLowerCase().replace(/\b(?:north|south|east|west|central)\s+zone\b/g, ""));
   const canonical = intent ? { free: "free drivers", deadline: "driver deadlines", late: "late orders", board: "board summary", waiting: "unassigned orders", signal: "stale gps" }[intent] : undefined;
   if (canonical) {
     const place = area ? ` in ${area.named ? area.ids[0] : compassFromQuestion(question) + " zone"}` : "";
     return localRulesAnswer(pack, canonical + place);
   }
-  if (!copilotApiKey()) return local;
+  const fallback = broad(true) ?? local;
+  if (!copilotApiKey()) return fallback;
   const signal = AbortSignal.timeout(timeoutMs);
   try {
     const rewritten = await askModel(question, focus, signal);
-    if (!rewritten || /^none\b/i.test(rewritten)) return local;
+    if (!rewritten || /^none\b/i.test(rewritten)) return fallback;
     return { ...answerLocally(pack, rewritten, focus, history), source: "model" };
   } catch {
-    return signal.aborted ? { ...local, status: "timeout", answer: "Copilot timed out.", source: "model" } : local;
+    return signal.aborted ? { ...local, status: "timeout", answer: "Copilot timed out.", source: "model" } : fallback;
   }
 }

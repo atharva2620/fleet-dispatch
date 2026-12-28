@@ -238,3 +238,13 @@ test("a list, its best driver and the alternatives stay in memory",async()=>{
     const answer=await deep(q,focus);assert.match(answer.answer,expected,q);focus=answer.focus;
   }
 });
+
+test("everyday questions answer from their subject",async()=>{
+  const now=new Date().toISOString(),due=new Date(Date.now()+3_600_000).toISOString();
+  const pack={drivers:[{id:"drv-001",name:"Rohan Patil",zoneId:"zone-baner",busy:false,paused:false,stale:false,quality:"good",updatedAt:now},{id:"drv-002",name:"Amit Jadhav",zoneId:"zone-baner",busy:true,paused:false,stale:false,quality:"good",updatedAt:now}],
+    orders:[{id:"ord-pn-2110",code:"PN-2110",title:"Lab samples, keep cool",merchant:"Sahyadri Hospital",customerName:"Sahyadri lab",status:"created",driverId:null,late:false,etaMinutes:10,deadline:due,zoneId:"zone-baner"},{id:"ord-pn-2103",code:"PN-2103",title:"Pharmacy: BP tablets",merchant:"Wellness Forever",customerName:"Meenal Apte",status:"assigned",driverId:"drv-002",late:false,etaMinutes:10,deadline:due,zoneId:"zone-baner"}],
+    zones:[{id:"zone-baner",name:"Baner"}],ids:{drivers:["drv-001","drv-002"],orders:["ord-pn-2110","ord-pn-2103"],zones:["zone-baner"]}};
+  for(const [q,expected] of [["How many drivers are there total?",/^2 drivers in total: 1 free, 1 on a job/],["Today's history",/^Today so far:/],["Any lab related order?",/PN-2110 Lab samples/],["any medicine orders?",/PN-2103 Pharmacy/],["total orders",/^2 orders in total/],["how many zones",/^1 zone:/],["which drivers will miss their deadline?",/No live assigned driver in Pune[\s\S]*Amit Jadhav drv-002 on PN-2103/]]){
+    const a=await answerCopilot(pack,q);assert.equal(a.status,"answered",q);assert.match(a.answer,expected,q);
+  }
+});
