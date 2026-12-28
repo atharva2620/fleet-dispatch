@@ -4,9 +4,27 @@ import { localRulesAnswer } from "../dist/copilot.js";
 import { structureTranscript } from "../dist/voice.js";
 import { assertCitedIds } from "../dist/facts.js";
 import { dispatchScore } from "../dist/suggest.js";
-const pack={zones:[{id:"zone-baner",name:"Baner"}],orders:[],drivers:[],ids:{zones:["zone-baner"],drivers:[],orders:[]}};
+const pack={
+  zones:[
+    {id:"zone-baner",name:"Baner",lat:18.58655,lng:73.865},
+    {id:"zone-hinjewadi",name:"Hinjewadi",lat:18.58655,lng:73.798},
+    {id:"zone-kharadi",name:"Kharadi",lat:18.56655,lng:73.93955},
+    {id:"zone-shivajinagar",name:"Shivajinagar",lat:18.54,lng:73.865},
+    {id:"zone-kothrud",name:"Kothrud",lat:18.51195,lng:73.798},
+    {id:"zone-hadapsar",name:"Hadapsar",lat:18.49195,lng:73.90455},
+  ],
+  orders:[],
+  drivers:[],
+  ids:{zones:["zone-baner","zone-hinjewadi","zone-kharadi","zone-shivajinagar","zone-kothrud","zone-hadapsar"],drivers:[],orders:[]},
+};
 test("unknown locations never fall through to a whole-fleet deadline answer",()=>{
-  for (const zone of ["North Zone","zone-notreal"]) assert.equal(localRulesAnswer(pack,"Which drivers in "+zone+" will miss a deadline?").status,"unknown");
+  assert.equal(localRulesAnswer(pack,"Which drivers in zone-notreal will miss a deadline?").status,"unknown");
+});
+test("North Zone deadline questions use the live northern zones",async()=>{
+  const result=await answerCopilot(pack,"Which drivers in North Zone will miss their deadline?");
+  assert.equal(result.status,"answered");
+  assert.match(result.answer,/North Zone \(zone-baner, zone-hinjewadi, zone-kharadi\)/);
+  assert.deepEqual(result.citedIds,["zone-baner","zone-hinjewadi","zone-kharadi"]);
 });
 test("reject invented drivers",()=>assert.throws(()=>assertCitedIds(pack,"drv-998")));
 test("parse spoken and typed minutes",()=>{
@@ -26,7 +44,7 @@ test("classify varied requests using local examples",()=>{
   for(const [text,intent] of [["spare capacity","free"],["orders without drivers","waiting"],["stale GPS","signal"],["where is my pizza",null]])assert.equal(classify(text),intent);
 });
 test("location-specific summaries exclude other zones and stale GPS",async()=>{
-  const snapshot={...pack,drivers:[{id:"drv-001",stale:true,zoneId:"zone-baner"},{id:"drv-002",stale:false,zoneId:"zone-baner"}],orders:[{zoneId:"zone-other",status:"created"}]};
+  const snapshot={...pack,drivers:[{id:"drv-001",stale:true,zoneId:"zone-baner",paused:false,busy:false},{id:"drv-002",stale:false,zoneId:"zone-baner",paused:false,busy:false}],orders:[{zoneId:"zone-other",status:"created"}]};
   const result=await answerCopilot(snapshot,"Board summary in Baner");
   assert.match(result.answer,/0 open orders, 0 late, and 1 free driver/);
   assert.equal((await answerCopilot(snapshot,"How many drivers are free in Atlantis?")).status,"unknown");

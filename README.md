@@ -2,19 +2,20 @@
 
 Dispatch a simulated fleet on Pune roads, take over a vehicle in a second browser profile and trace each offer through delivery. The application lives in `web/`, `backend/` and `simulator/`. No paid API or key is required. Prompt history is in [PROMPTS.md](PROMPTS.md). Design notes are in [DECISIONS.md](DECISIONS.md).
 
-## Measured results · 27 December 2026
+## Measured results · 28 December 2026
 
 | Check | Result |
 |---|---|
-| 50 drivers, 200 completed marker updates | GPS timestamp to final interpolated position, median 859 ms and max 942 ms |
-| 50 receive-to-first-motion observations | Median 4 ms and max 9 ms, excluding ingestion and network |
+| 50 drivers, 200 completed marker updates | GPS timestamp to final interpolated position, median 854 ms and max 905 ms |
+| 50 receive-to-first-motion observations | Median 9 ms and max 19 ms, excluding ingestion and network |
+| Chrome send-to-marker probe, 20 GPS sequences | Median 15 ms and max 35 ms |
 | Two dispatchers, 20 concurrent requests for one driver | 1 created, 19 conflicts |
 | Same 30 orders, seed 2026 | Suggestions 25 on time, 190.609 km. Nearest 26 on time, 177.475 km |
 | Typed and recorded incidents | One accepted job progressed from 3 to 15 to 27 minutes after separate 12-minute reports |
 | Reconnection | 105 order events, no duplicates. GPS, pickup and delivery synchronized in order |
-| Feed scale, five one-second batches per step | 800 passed with 1,800 ms max. 999 failed with 3,758 ms max |
+| Feed scale, five one-second batches per step | 999 passed with 1,154 ms max. 1,000 failed because driver ids stop at `drv-999` |
 
-Measured on a Mac with local Node services and an isolated PostGIS database. The normal-load map measurement used a visible browser. The scale probe measured ingest through one WebSocket subscriber. Its counts are sampled steps and do not establish browser capacity. The recovery script used the real queue and API with simulated storage and network state. The full Compose restart and automated Chrome probe were unavailable in the managed workspace. See [verification notes](verification/RESULTS.md) for methods, commands and logs.
+Measured on a Mac against a fresh Compose stack with PostGIS, the backend, the web app, and the simulator. The normal-load map measurement used Dashboard Diagnostics in Chrome. The scale probe measured ingest through one WebSocket subscriber. Its counts are sampled steps and do not establish browser capacity. The recovery script used the real queue and API with simulated storage and network state. See [verification notes](verification/RESULTS.md) for methods, commands and logs.
 
 ## Start
 
@@ -149,7 +150,7 @@ To reproduce the visible-browser result, keep Dashboard open in the foreground, 
    It returns drivers, orders, zones, ETAs, and deadlines from PostGIS. `POST /dispatcher/facts/check` rejects any id that is not in that pack.
 3. Ask the dispatcher copilot: `Which drivers in zone-shivajinagar will miss a deadline?`
    The answer uses live rows only. Missing data returns `unknown`. A driver call returns 403. The request times out after `COPILOT_TIMEOUT_MS`.
-   Try `Which orders are unassigned?`, `Who is available in Baner?`, `Where is drv-014?` and an unknown zone. Driver IDs and order codes are resolved directly.
+   Try `Which orders are unassigned?`, `Who is available in Baner?`, `Which drivers in North Zone will miss their deadline?`, `Where is drv-014?` and an unknown zone such as `zone-notreal`. North Zone is resolved from the live northern Pune zones. Driver IDs and order codes are resolved directly.
 4. On a created order, click Suggest. The board shows the top three eligible drivers with reasons and the nearest-driver baseline. The dispatcher still confirms the assign.
 5. In a separate browser profile, sign in as `driver` and accept a job or take over `drv-014` on a fresh seed. Check the current ETA. In Voice notes choose Record voice note, say “Traffic delay in Shivajinagar, twelve minutes”, then Stop and review. Alternatively upload `verification/voice-note.wav` (synthetic English speech). Use Type instead if audio is unavailable. Send and confirm **one** report. Save audio for dispatcher playback is optional. The microphone needs HTTPS or localhost. A phone on plain LAN HTTP can upload or type.
    On the dispatcher’s Voice notes page, select ETA changed and check the transcript, location, expected delay and prior → updated minutes. Click the order code to check its ETA in Orders. Mark reviewed acknowledges the report without changing the ETA again. The driver receipt shows the same change. Sample reports have no historical ETA figures.

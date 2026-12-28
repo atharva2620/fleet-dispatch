@@ -26,6 +26,12 @@ export function copilotApiKey() {
   ).trim();
 }
 
+type ZoneScope = {
+  label: string;
+  ids: string[];
+  named: boolean;
+};
+
 function zoneFromQuestion(pack: FactPack, question: string) {
   const q = question.toLowerCase();
   const byId = pack.zones.find((zone) => q.includes(zone.id.toLowerCase()));
@@ -33,8 +39,56 @@ function zoneFromQuestion(pack: FactPack, question: string) {
   return pack.zones.find((zone) => q.includes(zone.name.toLowerCase())) ?? null;
 }
 
+function median(values: number[]) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function compassFromQuestion(question: string) {
+  const match = question.match(/\b(north|south|east|west|central)\s+zone\b/i);
+  return match ? match[1].toLowerCase() : null;
+}
+
+function zonesForCompass(pack: FactPack, compass: string) {
+  const located = pack.zones.filter((zone) => Number.isFinite(zone.lat) && Number.isFinite(zone.lng));
+  if (!located.length) return [];
+  if (compass === "central") {
+    const meanLat = located.reduce((sum, zone) => sum + zone.lat, 0) / located.length;
+    const meanLng = located.reduce((sum, zone) => sum + zone.lng, 0) / located.length;
+    const ranked = [...located].sort((a, b) => Math.hypot(a.lat - meanLat, a.lng - meanLng) - Math.hypot(b.lat - meanLat, b.lng - meanLng));
+    return ranked.slice(0, 1);
+  }
+  const midLat = median(located.map((zone) => zone.lat));
+  const midLng = median(located.map((zone) => zone.lng));
+  if (compass === "north") return located.filter((zone) => zone.lat > midLat);
+  if (compass === "south") return located.filter((zone) => zone.lat < midLat);
+  if (compass === "east") return located.filter((zone) => zone.lng > midLng);
+  if (compass === "west") return located.filter((zone) => zone.lng < midLng);
+  return [];
+}
+
+function scopeFromQuestion(pack: FactPack, question: string): ZoneScope | null {
+  const named = zoneFromQuestion(pack, question);
+  if (named) return { label: named.name, ids: [named.id], named: true };
+  const compass = compassFromQuestion(question);
+  if (!compass) return null;
+  const zones = zonesForCompass(pack, compass);
+  if (!zones.length) return null;
+  const side = compass[0].toUpperCase() + compass.slice(1);
+  return {
+    label: `${side} Zone (${zones.map((zone) => zone.id).join(", ")})`,
+    ids: zones.map((zone) => zone.id),
+    named: false,
+  };
+}
+
+function inScope(zoneId: string | null | undefined, scope: ZoneScope | null) {
+  return !scope || (zoneId != null && scope.ids.includes(zoneId));
+}
+
 function mentionedUnknownZone(pack: FactPack, question: string) {
-  if (/\b(?:north|east|south|west|central)\s+zone\b/i.test(question) && !zoneFromQuestion(pack, question)) return [question];
+  if (compassFromQuestion(question) && !scopeFromQuestion(pack, question)) return [question];
   const cited = citedIds(question).filter((id) => id.startsWith("zone-"));
   const allowed = new Set(pack.ids.zones.map((id) => id.toLowerCase()));
   return cited.filter((id) => !allowed.has(id));
@@ -70,7 +124,7 @@ export function localRulesAnswer(pack: FactPack, question: string): CopilotAnswe
     return {status:"answered",source:"local-rules",answer:row.code+" · "+row.status+" · "+(row.driverId??"Unassigned")+" · ETA "+row.etaMinutes+" min · deadline "+row.deadline,citedIds:[row.id,...(row.driverId?[row.driverId]:[])],timeoutMs};
   }
   const asksDeadline = /deadline|miss/.test(q) || (/\blate\b/.test(q) && /driver/.test(q));
-  const zone = zoneFromQuestion(pack, question);
+  const scope = scopeFromQuestion(pack, question);
   const namedDriver = question.match(/\bdrv-\d{3}\b/i)?.[0]?.toLowerCase() ?? null;
 
   if (namedDriver) {
@@ -88,9 +142,9 @@ export function localRulesAnswer(pack: FactPack, question: string): CopilotAnswe
   }
 
   if (/\blate\b|overdue|needs attention/.test(q) && !/driver/.test(q)) {
-    const late = pack.orders.filter((order) => order.late && order.status !== "delivered" && (!zone||order.zoneId===zone.id));
+    const late = pack.orders.filter((order) => order.late && order.status !== "delivered" && inScope(order.zoneId, scope));
     const answer = late.length
-      ? `Late orders in ${zone?.name??"Pune"}: ${late
+      ? `Late orders in ${scope?.label??"Pune"}: ${late
           .slice(0, 8)
           .map((order) => {
             const where = order.zoneId ? ` in ${order.zoneId}` : "";
@@ -98,27 +152,27 @@ export function localRulesAnswer(pack: FactPack, question: string): CopilotAnswe
             return `${order.code} ${order.title}${where}${who}`;
           })
           .join("; ")}.`
-      : "No open order is late in "+(zone?.name??"Pune")+".";
+      : "No open order is late in "+(scope?.label??"Pune")+".";
     assertCitedIds(pack, answer);
     return { status: "answered", source: "local-rules", answer, citedIds: citedIds(answer), timeoutMs };
   }
 
   if (/\bfree\b|available|idle/.test(q)) {
-    const pool = pack.drivers.filter((driver) => !driver.paused && !driver.busy && !driver.stale && (!zone || driver.zoneId === zone.id));
-    const scope = zone ? zone.id : "the Pune desk";
+    const pool = pack.drivers.filter((driver) => !driver.paused && !driver.busy && !driver.stale && inScope(driver.zoneId, scope));
+    const place = scope ? scope.label : "the Pune desk";
     const sample = pool.slice(0, 8).map((driver) => driver.id);
     const answer = pool.length
-      ? `${pool.length} free drivers in ${scope}: ${sample.join(", ")}${pool.length > sample.length ? ", and more" : ""}.`
-      : `No free driver is in ${scope}.`;
+      ? `${pool.length} free drivers in ${place}: ${sample.join(", ")}${pool.length > sample.length ? ", and more" : ""}.`
+      : `No free driver is in ${place}.`;
     assertCitedIds(pack, answer);
     return { status: "answered", source: "local-rules", answer, citedIds: citedIds(answer), timeoutMs };
   }
 
   if (/\bboard\b|right now|summary|how many/.test(q) && !asksDeadline) {
-    const open = pack.orders.filter((order) => order.status !== "delivered" && (!zone||order.zoneId===zone.id));
+    const open = pack.orders.filter((order) => order.status !== "delivered" && inScope(order.zoneId, scope));
     const late = open.filter((order) => order.late);
-    const free = pack.drivers.filter((driver) => !driver.paused && !driver.busy && !driver.stale && (!zone||driver.zoneId===zone.id));
-    if(zone)return {status:"answered",source:"local-rules",answer:zone.name+" has "+open.length+" open orders, "+late.length+" late, and "+free.length+" free drivers.",citedIds:[zone.id],timeoutMs};
+    const free = pack.drivers.filter((driver) => !driver.paused && !driver.busy && !driver.stale && inScope(driver.zoneId, scope));
+    if(scope)return {status:"answered",source:"local-rules",answer:scope.label+" has "+open.length+" open orders, "+late.length+" late, and "+free.length+" free drivers.",citedIds:scope.ids,timeoutMs};
     const zones = pack.zones
       .map((row) => `${row.id} has ${row.driverCount} drivers and ${row.orderCount} open orders`)
       .join("; ");
@@ -127,7 +181,7 @@ export function localRulesAnswer(pack: FactPack, question: string): CopilotAnswe
     return { status: "answered", source: "local-rules", answer, citedIds: citedIds(answer), timeoutMs };
   }
 
-  if (asksDeadline && !zone) {
+  if (asksDeadline && !scope) {
     return {
       status: "unknown",
       source: "local-rules",
@@ -137,14 +191,14 @@ export function localRulesAnswer(pack: FactPack, question: string): CopilotAnswe
     };
   }
 
-  if (asksDeadline && zone) {
-    const drivers = pack.drivers.filter((driver) => driver.zoneId === zone.id);
+  if (asksDeadline && scope) {
+    const drivers = pack.drivers.filter((driver) => inScope(driver.zoneId, scope));
     if (drivers.some((driver) => !driver.updatedAt)) {
       return {
         status: "unknown",
         source: "local-rules",
-        answer: `unknown: live location is missing for a driver in ${zone.id}`,
-        citedIds: [zone.id],
+        answer: `unknown: live location is missing for a driver in ${scope.label}`,
+        citedIds: scope.ids,
         timeoutMs,
       };
     }
@@ -169,17 +223,19 @@ export function localRulesAnswer(pack: FactPack, question: string): CopilotAnswe
       return {
         status: "unknown",
         source: "local-rules",
-        answer: `unknown: deadline or ETA is missing for an assigned order in ${zone.id}`,
-        citedIds: [zone.id],
+        answer: `unknown: deadline or ETA is missing for an assigned order in ${scope.label}`,
+        citedIds: scope.ids,
         timeoutMs,
       };
     }
     if (misses.length === 0) {
-      const answer = `No live assigned driver in ${zone.id} will miss a deadline.`;
+      const place = scope.named ? scope.ids[0] : scope.label;
+      const answer = `No live assigned driver in ${place} will miss a deadline.`;
       assertCitedIds(pack, answer);
-      return { status: "answered", source: "local-rules", answer, citedIds: [zone.id], timeoutMs };
+      return { status: "answered", source: "local-rules", answer, citedIds: scope.ids, timeoutMs };
     }
-    const answer = `Drivers in ${zone.id} who will miss a deadline: ${misses
+    const place = scope.named ? scope.ids[0] : scope.label;
+    const answer = `Drivers in ${place} who will miss a deadline: ${misses
       .map((row) => `${row.driverId} on ${row.orderId}`)
       .join("; ")}.`;
     assertCitedIds(pack, answer);
@@ -254,11 +310,14 @@ export async function answerCopilot(pack: FactPack, question: string): Promise<C
   const timeoutMs=copilotTimeoutMs();
   const unknown:CopilotAnswer={status:"unknown",source:"local-rules",answer:"unknown",citedIds:[],timeoutMs};
   const zone=zoneFromQuestion(pack,question);
+  const area=scopeFromQuestion(pack,question);
   if(!question.trim() || mentionedUnknownZone(pack,question).length)return unknown;
   if(/\bdrv-\d+/i.test(question) && !/\bdrv-\d{3}\b/i.test(question))return unknown;
-  if(!zone && /\b(?:in|near|around|within)\s+(?!pune\b|the pune\b|transit\b)[a-z]+/i.test(question))return unknown;
+  if(!area && /\b(?:in|near|around|within)\s+(?!pune\b|the pune\b|transit\b)[a-z]+/i.test(question))return unknown;
   if(/\b(?:drv-|pn-)/i.test(question))return localRulesAnswer(pack,question);
-  const normalized=zone?question.toLowerCase().replace(zone.id.toLowerCase(),"").replace(zone.name.toLowerCase(),""):question;
+  const normalized=zone
+    ? question.toLowerCase().replace(zone.id.toLowerCase(),"").replace(zone.name.toLowerCase(),"")
+    : question.toLowerCase().replace(/\b(?:north|south|east|west|central)\s+zone\b/gi,"");
   let intent=classify(normalized);
   let source: CopilotAnswer["source"] = "local-rules";
   if(!intent && copilotApiKey()){
@@ -269,17 +328,20 @@ export async function answerCopilot(pack: FactPack, question: string): Promise<C
     }
     catch{if(signal.aborted)return {...unknown,status:"timeout",answer:"Copilot timed out.",source:"model"};}
   }
-  const scope=zone?" in "+zone.id:"";
+  const scope=area?" in "+area.label:"";
   if(intent==="waiting"||intent==="signal"){
     const ids=intent==="waiting"
-      ? pack.orders.filter(o=>o.status==="created"&&(!zone||o.zoneId===zone.id)).map(o=>o.id)
-      : pack.drivers.filter(d=>d.stale&&(!zone||d.zoneId===zone.id)).map(d=>d.id);
+      ? pack.orders.filter(o=>o.status==="created"&&inScope(o.zoneId, area)).map(o=>o.id)
+      : pack.drivers.filter(d=>d.stale&&inScope(d.zoneId, area)).map(d=>d.id);
     const shown=ids.slice(0,10);
     return {status:"answered",source,timeoutMs,citedIds:shown,answer:ids.length+" "+(intent==="waiting"?"unassigned orders":"stale GPS signals")+scope+(shown.length?": "+shown.join(", "):".")};
   }
   const templates=new Map([["free","free drivers"],["deadline","driver deadlines"],["late","late orders"],["board","board summary"]]);
   const canonical=intent?templates.get(intent):undefined;
   if(intent && !canonical)return unknown;
-  const answer=localRulesAnswer(pack,canonical?canonical+scope:question);
+  const rewritten=canonical
+    ? canonical+(zone?" in "+zone.id:compassFromQuestion(question)?" in "+compassFromQuestion(question)+" zone":"")
+    : question;
+  const answer=localRulesAnswer(pack,rewritten);
   return canonical?{...answer,source}:answer;
 }

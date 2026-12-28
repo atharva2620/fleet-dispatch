@@ -37,7 +37,7 @@ Copilot answers and driver suggestions read one PostGIS fact pack of drivers, or
 
 ## Local classification, grounded answers
 
-A nearest-centroid classifier compares weighted question terms with six small sets of examples. It recognizes board, availability, late, deadline, signal and waiting intents. A direct ID lookup or deterministic rule covers explicit records. If configured, an optional provider receives an ambiguous question and can only return an allowlisted intent. The backend computes counts and deadlines from the live pack. Unrecognized locations and unsupported intents can return unknown. The answer `source` is `local-rules` unless that optional provider actually classified the question. This limits open-ended language coverage but avoids trusting generated numbers and keeps the default usable with no key.
+A nearest-centroid classifier compares weighted question terms with six small sets of examples. It recognizes board, availability, late, deadline, signal and waiting intents. A direct ID lookup or deterministic rule covers explicit records. If configured, an optional provider receives an ambiguous question and can only return an allowlisted intent. The backend computes counts and deadlines from the live pack. A named Pune zone is matched directly. North, south, east, west, and central Zone are resolved from the live zone centroids, then answered from drivers currently in those zones. Unrecognized locations and unsupported intents can return unknown. The answer `source` is `local-rules` unless that optional provider actually classified the question. This limits open-ended language coverage but avoids trusting generated numbers and keeps the default usable with no key.
 
 
 ## Dispatcher confirms assignment
@@ -74,7 +74,7 @@ The six Pune zone polygons tile the simulated road graph. Drivers or open pickup
 
 ## Measured driver limit
 
-The isolated feed test passed at 800 drivers and first exceeded the two-second threshold at the next tested size, 999. Every sample arrived. Sequential database statements per ping can build a backlog when batches overlap. The timings alone do not isolate the bottleneck. A future improvement would batch the PostGIS writes and measure queue time separately. Browser capacity, the three-digit identifier limit and WebSocket delay are different constraints.
+The isolated feed test on 28 December 2026 passed at 999 drivers with a 1,154 ms maximum. The next step, 1,000, failed because driver ids are three digits. Every sample through 999 arrived under the two-second threshold on that run. Sequential database statements per ping can still build a backlog when batches overlap. The timings alone do not isolate the bottleneck. A future improvement would batch the PostGIS writes and measure queue time separately. Browser capacity, the three-digit identifier limit and WebSocket delay are different constraints.
 
 
 ## Dispatch model and evaluation

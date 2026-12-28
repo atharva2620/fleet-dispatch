@@ -38,6 +38,8 @@ export type FactPack = {
     name: string;
     driverCount: number;
     orderCount: number;
+    lat: number;
+    lng: number;
   }[];
   ids: {
     drivers: string[];
@@ -82,6 +84,8 @@ export async function buildFactPack(pool: pg.Pool): Promise<FactPack> {
     ),
     pool.query(
       `SELECT z.id, z.name,
+              ST_Y(ST_Centroid(z.geom::geometry)) AS lat,
+              ST_X(ST_Centroid(z.geom::geometry)) AS lng,
               (SELECT count(*)::int FROM driver_live d WHERE ST_Covers(z.geom, d.geom)) AS "driverCount",
               (SELECT count(*)::int FROM orders o WHERE o.status <> 'delivered' AND ST_Covers(z.geom, o.pickup_geom)) AS "orderCount"
        FROM zones z
@@ -125,7 +129,14 @@ export async function buildFactPack(pool: pg.Pool): Promise<FactPack> {
         zoneName: row.zoneName ?? null,
       };
     }),
-    zones: zones.rows,
+    zones: zones.rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      driverCount: row.driverCount,
+      orderCount: row.orderCount,
+      lat: Number(row.lat),
+      lng: Number(row.lng),
+    })),
     ids: { drivers: [], orders: [], zones: [] },
   };
   pack.ids = {

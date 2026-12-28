@@ -145,12 +145,12 @@ export async function runDemoBoard(pool: pg.Pool): Promise<void> {
   await pool.query(
     `INSERT INTO audit_log (action, actor, order_id, driver_id, assignment_id, result, detail)
      VALUES
-       ('assign', 'ananya.deshpande', 'ord-pn-2106', 'drv-008', 'asg-demo-2106', 'offered', jsonb_build_object('note', 'Offer sent to ' || (SELECT name FROM drivers WHERE id = 'drv-008'))::text),
-       ('accept', 'drv-008', 'ord-pn-2106', 'drv-008', 'asg-demo-2106', 'accepted', jsonb_build_object('note', (SELECT name FROM drivers WHERE id = 'drv-008') || ' accepted the offer')::text),
-       ('assign', 'ananya.deshpande', 'ord-pn-2107', 'drv-014', 'asg-demo-2107', 'offered', jsonb_build_object('note', 'Offer sent to ' || (SELECT name FROM drivers WHERE id = 'drv-014'))::text),
-       ('accept', 'drv-014', 'ord-pn-2107', 'drv-014', 'asg-demo-2107', 'accepted', jsonb_build_object('note', (SELECT name FROM drivers WHERE id = 'drv-014') || ' accepted the offer')::text),
-       ('reject', 'drv-002', 'ord-pn-2105', 'drv-002', 'asg-demo-2105', 'rejected', '{"note":"Driver already on Hadapsar lunch run"}'),
-       ('expiry', 'system', 'ord-pn-2103', 'drv-005', 'asg-demo-2103', 'expired', jsonb_build_object('note', 'No response from ' || (SELECT name FROM drivers WHERE id = 'drv-005') || ' within 30 seconds')::text)`,
+       ('assign', 'ananya.deshpande', 'ord-pn-2106', 'drv-008', 'asg-demo-2106', 'offered', jsonb_build_object('note', 'Offer sent to ' || (SELECT name FROM drivers WHERE id = 'drv-008'))),
+       ('accept', 'drv-008', 'ord-pn-2106', 'drv-008', 'asg-demo-2106', 'accepted', jsonb_build_object('note', (SELECT name FROM drivers WHERE id = 'drv-008') || ' accepted the offer')),
+       ('assign', 'ananya.deshpande', 'ord-pn-2107', 'drv-014', 'asg-demo-2107', 'offered', jsonb_build_object('note', 'Offer sent to ' || (SELECT name FROM drivers WHERE id = 'drv-014'))),
+       ('accept', 'drv-014', 'ord-pn-2107', 'drv-014', 'asg-demo-2107', 'accepted', jsonb_build_object('note', (SELECT name FROM drivers WHERE id = 'drv-014') || ' accepted the offer')),
+       ('reject', 'drv-002', 'ord-pn-2105', 'drv-002', 'asg-demo-2105', 'rejected', '{"note":"Driver already on Hadapsar lunch run"}'::jsonb),
+       ('expiry', 'system', 'ord-pn-2103', 'drv-005', 'asg-demo-2103', 'expired', jsonb_build_object('note', 'No response from ' || (SELECT name FROM drivers WHERE id = 'drv-005') || ' within 30 seconds'))`,
   );
 
   await pool.query("INSERT INTO seed_meta (id, note) VALUES ($1, $2)", [

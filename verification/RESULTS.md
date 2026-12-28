@@ -1,4 +1,4 @@
-# Verification · 27 December 2026
+# Verification · 28 December 2026
 
 The source builds were run locally with Node 26 on macOS and PostGIS on the same laptop. Each test had a separate fleet from the preview. No paid services were used. All three source builds and lint passed. Two 20-tick simulator dumps matched byte-for-byte. Two 30-order comparison runs matched. See [replay](replay-final.json), [API checks](release-checks.log) and [feed timings](scale-feed.log).
 
@@ -15,7 +15,7 @@ npm --prefix backend run test:phase2
 npm --prefix backend run test:recovery
 ```
 
-The API-only flag excludes the automated Chrome probe, which could not start in the managed workspace. For the full probe omit that flag with Chrome installed. The measured browser sample was read directly in Dashboard → Diagnostics. On 50 drivers it showed 859 ms median and 942 ms maximum across 200 completed movements. The last 50 first-motion samples took 4 ms median and 9 ms maximum after receipt. These windows are independent.
+The full Phase 1 probe ran with Chrome on 28 December 2026. The send-to-marker sample was median 15 ms and max 35 ms across 20 GPS sequences. The Dashboard Diagnostics sample on 50 drivers showed 854 ms median and 905 ms maximum across 200 completed movements. The last 50 first-motion samples took 9 ms median and 19 ms maximum after receipt. These windows are independent.
 
 To include audio, set `TEST_NOTE_WAV` to an absolute path to a 16 kHz mono 16-bit PCM WAV saying “Traffic delay in Shivajinagar twelve minutes” before running Phase 2. The original synthetic test recording was transcribed as “traffic delay in Shivaji Nagat 12 minutes.” The location alias matched Shivajinagar. The test verified a 12-minute increase after the typed report, a second increase after audio and successful pickup and completion. Microphone capture on a physical phone was not part of that API test.
 
@@ -32,7 +32,7 @@ npm --prefix simulator run build
 npm --prefix backend run test:scale-feed
 ```
 
-At 800 drivers, all 4,000 samples arrived, p95 was 1,597 ms and max was 1,800 ms. At 999, all 4,995 arrived, p95 was 3,338 ms and max was 3,758 ms. This establishes a passing step and a failing step for the feed. It does not prove a sustained 800-driver browser rate. Docker control was unavailable for the full Compose restart and Chrome scale harness. The measured test used local processes against an isolated database.
+At 999 drivers, all 4,995 samples arrived, p95 was 887 ms and max was 1,154 ms. At 1,000 the backend rejected the batch because driver ids must look like `drv-001` through `drv-999`. Every sampled step through 999 stayed under two seconds on this run. This does not prove a sustained 999-driver browser rate. The measured test used a disposable Compose stack.
 
 Seven backend tests and three confirmation dialog tests passed. Run `node --test web/tests/confirm-action.test.mjs` from the root. Both dispatcher and driver registration, session role, duplicate username rejection and logout were checked on the isolated server. The last fresh startup used 14 migrations and the Pune demo seed.
 

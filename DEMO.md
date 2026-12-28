@@ -10,7 +10,7 @@ Use two browser profiles, a dispatcher and a driver bound to drv-020. Start the 
 | 2:05–2:50 | Ask Copilot about drv-020 and an unknown zone. Open the order and compare the answer to the board. |
 | 2:50–3:25 | Toggle the driver tab offline. Queue delivery and reconnect. Check that the event appears once. |
 | 3:25–4:10 | Show the race output and open Dashboard → Diagnostics. Explain the driver row lock and why checking only the order is insufficient. |
-| 4:10–4:50 | Show the 30-order replay. Explain why nearest won, then cover the 800 to 999 driver feed test and its two-second threshold. |
+| 4:10–4:50 | Show the 30-order replay. Explain why nearest won, then cover the feed test through 999 drivers and the three-digit id limit at 1,000. |
 
 Only show passing checks after rerunning them on the build being recorded. Leave ten seconds for transitions.
 
