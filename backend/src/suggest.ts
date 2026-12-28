@@ -45,7 +45,7 @@ export function dispatchScore(distanceKm: number, sameZone: boolean, driver: {st
     return score;
 }
 
-function eligible(driver: FactPack["drivers"][number]) {
+export function eligible(driver: FactPack["drivers"][number]) {
   return Boolean(driver.updatedAt) && !driver.paused && !driver.busy && Number.isFinite(driver.lat) && Number.isFinite(driver.lng);
 }
 

@@ -1,5 +1,6 @@
-import {classify} from "./intent.js";
+import { classify, closestTopic } from "./intent.js";
 import { assertCitedIds, citedIds, type FactPack } from "./facts.js";
+import { EMPTY_HISTORY, insight, liveEta, type DeskHistory, type Focus, type Offer } from "./insights.js";
 
 export type CopilotAnswer = {
   status: "answered" | "unknown" | "timeout";
@@ -7,6 +8,10 @@ export type CopilotAnswer = {
   answer: string;
   citedIds: string[];
   timeoutMs: number;
+  focus?: Focus;
+  offers?: Offer[];
+  /** The wording was not recognized, as opposed to the data being absent. */
+  unmatched?: boolean;
 };
 
 const DEFAULT_TIMEOUT_MS = 8000;
@@ -102,7 +107,7 @@ function cannotAnswer(pack: FactPack, timeoutMs: number, reason: string, citedId
   return {
     status: "unknown",
     source: "local-rules",
-    answer: `${reason} Live zones: ${liveZoneNames(pack)}. Ask for an order by code, title, merchant, or customer, assigned driver names, deadlines, free drivers, late orders, or one driver such as drv-014.`,
+    answer: `${reason} Live zones: ${liveZoneNames(pack)}. You can ask about one order or driver, priorities, best driver, forecasts, today's history, voice notes, or to prepare an assignment.`,
     citedIds,
     timeoutMs,
   };
@@ -111,7 +116,7 @@ function cannotAnswer(pack: FactPack, timeoutMs: number, reason: string, citedId
 const ORDER_STOP = new Set([
   "which","driver","drivers","running","run","the","order","orders","is","a","an","for","of","on","who","what","where","currently","now","delivery","job","jobs","and","to","from","with","that","this","please","show","list","name","names",
   "tell","about","doing","happen","happening","status","going","will","miss","their","deadline","late","free","available","idle","assigned","busy","waiting","unassigned","stale","signal","gps","summary","board","right","how","many","open","need","needs","attention","without","pickup","drop","destination","customer","merchant","title","zone","north","south","east","west","central","pune","desk","shift","overview","are","was","were","can","could","should","any","all","there","here","into","onto","near","around","within","missed","arrive","window","enroute","route","transit","road","trip","active",
-  "much","eta","deliver","when","details","detail","long","time","reserved","working","delivered","pending","signals","everyone","delays","delay","pickups","old",
+  "much","eta","deliver","when","details","detail","long","time","reserved","working","delivered","pending","signals","everyone","more","date","delays","delay","pickups","old",
 ]);
 
 function words(text: string): string[] {
@@ -131,7 +136,7 @@ function orderHaystack(order: FactPack["orders"][number]) {
 
 function tokenHits(haystack: string, token: string) {
   const needle = stem(token);
-  return haystack.includes(token) || haystack.includes(needle) || words(haystack).some((word) => stem(word) === needle);
+  return words(haystack).some((word) => word === token || stem(word) === needle || (token.length >= 4 && word.startsWith(token) && word.length - token.length <= 2));
 }
 
 function zoneWords(pack: FactPack) {
@@ -547,16 +552,16 @@ export function localRulesAnswer(pack: FactPack, question: string): CopilotAnswe
       ? `Drivers in ${scope.label}: ${rows.join("; ")}${pool.length > rows.length ? "; and more" : ""}.`
       : `No driver is in ${scope.label}.`;
     assertCitedIds(pack, answer);
-    return { status: "answered", source: "local-rules", answer, citedIds: [...new Set([...scope.ids, ...citedIds(answer)])], timeoutMs };
+    return { status: "answered", source: "local-rules", answer, citedIds: [...new Set([...scope.ids, ...citedIds(answer)])], timeoutMs, unmatched: true };
   }
 
-  if (scope) return zoneAnswer(pack, scope, timeoutMs);
+  if (scope) return { ...zoneAnswer(pack, scope, timeoutMs), unmatched: true };
 
   const unmatched = words(question).filter((word) => word.length >= 4 && !ORDER_STOP.has(word));
-  if (unmatched.length) {
-    return cannotAnswer(pack, timeoutMs, `No live order, driver, or zone matches ${unmatched.slice(0, 4).join(", ")}.`);
-  }
-  return cannotAnswer(pack, timeoutMs, "That question does not point to a live order, driver, or zone.");
+  const reason = unmatched.length
+    ? `I could not match "${unmatched.slice(0, 4).join(" ")}" to an order, driver, zone or desk question.`
+    : "I could not tell which order, driver or zone you mean.";
+  return { ...cannotAnswer(pack, timeoutMs, reason), unmatched: true };
 }
 
 function modelConfig() {
@@ -576,85 +581,102 @@ function modelConfig() {
   return { key, base: base.replace(/\/$/, ""), model };
 }
 
-async function askModel(question: string, signal: AbortSignal): Promise<string> {
+const CANONICAL = [
+  "Which three orders should I prioritize?", "Which driver is the best choice for PN-0000?", "Optimize assignments for all pending orders",
+  "If I assign drv-000 to PN-0000, how will it affect other deliveries?", "Which zone will face a driver shortage in the next 30 minutes?",
+  "How many orders are likely to be delayed in the next hour?", "What is the probability of PN-0000 arriving on time?",
+  "Who is the best performing driver today?", "What is the average delivery time?", "Which driver has rejected the most assignments?",
+  "Compare today with yesterday", "Which orders are affected by the latest voice note?", "How many minutes of delay have traffic incidents caused today?",
+  "Suggest alternative drivers for breakdowns", "Where is drv-000?", "What is the current assignment of drv-000?", "When will drv-000 finish?",
+  "Who can replace drv-000?", "What is the status of PN-0000?", "Which orders are late?", "Which orders are unassigned?", "Which drivers are free?",
+  "Which drivers are en route?", "Whose GPS is stale?", "Show delivered orders", "Board summary", "Assign the nearest available driver to PN-0000",
+];
+
+/** The model only rewrites wording. Every fact still comes from the desk calculation. */
+async function askModel(question: string, focus: Focus, signal: AbortSignal): Promise<string> {
   const { key, base, model } = modelConfig();
   const response = await fetch(`${base}/chat/completions`, {
     method: "POST",
     signal,
-    headers: {
-      Authorization: `Bearer ${key}`,
-      "Content-Type": "application/json",
-    },
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       model,
       temperature: 0,
       messages: [
         {
           role: "system",
-          content:
-            "Classify this fleet question. Output only one label: board, free, late, deadline, signal, waiting, unknown.",
+          content: `Rewrite the dispatcher's message as the one question below with the same meaning. Keep any driver name, driver id, order code or zone from the message, replacing the placeholders. You may add "in <zone>". Output only that question, or NONE if nothing matches.\n${CANONICAL.join("\n")}`,
         },
-        {
-          role: "user",
-          content: question,
-        },
+        { role: "user", content: `${question}\nPrevious driver: ${focus.driverId ?? "none"}. Previous order: ${focus.orderId ?? "none"}.` },
       ],
     }),
   });
-  if (!response.ok) {
-    throw new Error(`Model request failed with HTTP ${response.status}`);
-  }
+  if (!response.ok) throw new Error(`Model request failed with HTTP ${response.status}`);
   const data = (await response.json()) as { choices?: { message?: { content?: string } }[] };
   return String(data.choices?.[0]?.message?.content ?? "").trim();
 }
 
-export async function answerCopilot(pack: FactPack, question: string, contextIds: string[] = []): Promise<CopilotAnswer> {
-  const timeoutMs=copilotTimeoutMs();
-  const unknown:CopilotAnswer=cannotAnswer(pack, timeoutMs, "That question is not one the desk can compute from the live board.");
-  const zone=zoneFromQuestion(pack,question);
-  const area=scopeFromQuestion(pack,question);
-  if(!question.trim())return cannotAnswer(pack, timeoutMs, "Ask a question about the live Pune board.");
-  if(mentionedUnknownZone(pack,question).length)return cannotAnswer(pack, timeoutMs, "That place is not a zone on the live Pune board.");
-  if(/\bdrv-\d+/i.test(question) && !/\bdrv-\d{3}\b/i.test(question))return cannotAnswer(pack, timeoutMs, "Driver ids on this desk look like drv-014.");
-  const local=localRulesAnswer(pack,question);
-  if(local.status==="answered")return local;
-  const leftover=words(question).filter(word=>word.length>=4 && !ORDER_STOP.has(word));
-  const follow=/\b(?:eta|how long|how much|when|deliver|details?|where|status|it|that|this|order)\b/i.test(question);
-  if(follow && contextIds.length && leftover.length===0){
-    const driver=pack.drivers.find(row=>contextIds.includes(row.id));
-    if(driver)return driverAnswer(pack, driver, timeoutMs, question);
-    const order=pack.orders.find(row=>contextIds.includes(row.id));
-    if(order)return orderAnswer(pack, order, timeoutMs, question);
+const PRONOUN = /\b(?:he|him|his|she|her|hers|they|them|it|its|that|this|same)\b/i;
+
+function answerLocally(pack: FactPack, question: string, focus: Focus, history: DeskHistory, meaning = ""): CopilotAnswer {
+  const timeoutMs = copilotTimeoutMs();
+  if (!question.trim()) return cannotAnswer(pack, timeoutMs, "Ask a question about the live Pune board.");
+  if (mentionedUnknownZone(pack, question).length) return cannotAnswer(pack, timeoutMs, "That place is not a zone on the live Pune board.");
+  const driverId = question.match(/\bdrv-\w+/i)?.[0].toLowerCase();
+  const code = question.match(/\bpn-\w+/i)?.[0].toUpperCase();
+  const askedDriver = driverId ? pack.drivers.find((row) => row.id === driverId) : driverFromName(pack, question) ?? undefined;
+  if (driverId && !askedDriver) return cannotAnswer(pack, timeoutMs, `There is no driver ${driverId.replace("drv-", "number ")} on the live board. Driver ids look like drv-014.`);
+  const matches = code ? pack.orders.filter((row) => row.code.toUpperCase() === code) : ordersFromQuestion(pack, question);
+  if (code && !matches.length) return cannotAnswer(pack, timeoutMs, `${code} is not on the live board.`);
+  const askedOrder = code || !askedDriver ? (matches.length === 1 ? matches[0] : undefined) : undefined;
+  const explicit = Boolean(askedDriver || askedOrder);
+
+  const leftover = words(question).filter((word) => word.length >= 4 && !ORDER_STOP.has(word));
+  const short = !leftover.length && /\b(?:eta|how long|how much|when|deliver|details?|where|status)\b/i.test(question) && !/\b(?:orders|drivers|which|all)\b/i.test(question);
+  const follows = !explicit && (PRONOUN.test(question) || short);
+  const scope = scopeFromQuestion(pack, question);
+  const driver = askedDriver ?? (follows ? pack.drivers.find((row) => row.id === focus.driverId) : undefined);
+  const order = askedOrder ?? (follows ? pack.orders.find((row) => row.id === focus.orderId) : undefined);
+
+  const found = insight(pack, history, { question: meaning ? `${meaning} ${question}` : question, driver, order, explicit, zoneIds: scope?.ids });
+  if (found) {
+    assertCitedIds(pack, `${found.answer} ${found.ids.join(" ")}`);
+    return { status: found.status, source: "local-rules", answer: found.answer, citedIds: found.ids, timeoutMs, focus: found.focus, offers: found.offers?.length ? found.offers : undefined };
   }
-  if(!area && unknownPlace(pack, question, area))return cannotAnswer(pack, timeoutMs, "That place is not a zone on the live Pune board.");
-  if(/\b(?:drv-|pn-)/i.test(question))return local;
-  const normalized=zone
-    ? question.toLowerCase().replace(zone.id.toLowerCase(),"").replace(zone.name.toLowerCase(),"")
-    : question.toLowerCase().replace(/\b(?:north|south|east|west|central)\s+zone\b/gi,"");
-  let intent=classify(normalized);
-  let source: CopilotAnswer["source"] = "local-rules";
-  if(!intent && copilotApiKey()){
-    const signal=AbortSignal.timeout(timeoutMs);
-    try{
-      intent=await askModel(question,signal);
-      if(intent) source="model";
-    }
-    catch{if(signal.aborted)return {...unknown,status:"timeout",answer:"Copilot timed out.",source:"model"};}
+  const subject = follows ? (driver?.id ?? order?.code) : undefined;
+  const live = { ...pack, orders: pack.orders.map((row) => ({ ...row, etaMinutes: liveEta(pack, history, row).minutes })) };
+  const answer = localRulesAnswer(live, subject ? `${question} ${subject}` : question);
+  if (driver) return { ...answer, focus: { driverId: driver.id, orderId: pack.orders.find((row) => row.driverId === driver.id && row.status !== "delivered")?.id } };
+  if (order) return { ...answer, focus: { orderId: order.id, driverId: order.driverId ?? undefined } };
+  return answer;
+}
+
+export async function answerCopilot(pack: FactPack, question: string, focus: Focus = {}, history: DeskHistory = EMPTY_HISTORY): Promise<CopilotAnswer> {
+  const timeoutMs = copilotTimeoutMs();
+  const local = answerLocally(pack, question, focus, history);
+  // A refusal that names a missing record or field is final. Only unrecognized wording is worth another try.
+  if (!local.unmatched) return local;
+  const topic = closestTopic(question);
+  if (topic) {
+    const matched = answerLocally(pack, question, focus, history, topic);
+    if (!matched.unmatched) return matched;
   }
-  const scope=area?" in "+area.label:"";
-  if(intent==="waiting"||intent==="signal"){
-    const ids=intent==="waiting"
-      ? pack.orders.filter(o=>o.status==="created"&&inScope(o.zoneId, area)).map(o=>o.id)
-      : pack.drivers.filter(d=>d.stale&&inScope(d.zoneId, area)).map(d=>d.id);
-    const shown=ids.slice(0,10);
-    return {status:"answered",source,timeoutMs,citedIds:shown,answer:ids.length+" "+(intent==="waiting"?"unassigned orders":"stale GPS signals")+scope+(shown.length?": "+shown.join(", "):".")};
+  if (local.status === "answered") return local;
+
+  const area = scopeFromQuestion(pack, question);
+  const intent = classify(question.toLowerCase().replace(/\b(?:north|south|east|west|central)\s+zone\b/g, ""));
+  const canonical = intent ? { free: "free drivers", deadline: "driver deadlines", late: "late orders", board: "board summary", waiting: "unassigned orders", signal: "stale gps" }[intent] : undefined;
+  if (canonical) {
+    const place = area ? ` in ${area.named ? area.ids[0] : compassFromQuestion(question) + " zone"}` : "";
+    return localRulesAnswer(pack, canonical + place);
   }
-  const templates=new Map([["free","free drivers"],["deadline","driver deadlines"],["late","late orders"],["board","board summary"]]);
-  const canonical=intent?templates.get(intent):undefined;
-  if(intent && !canonical)return unknown;
-  const rewritten=canonical
-    ? canonical+(zone?" in "+zone.id:compassFromQuestion(question)?" in "+compassFromQuestion(question)+" zone":"")
-    : question;
-  const answer=localRulesAnswer(pack,rewritten);
-  return canonical?{...answer,source}:answer;
+  if (!copilotApiKey()) return local;
+  const signal = AbortSignal.timeout(timeoutMs);
+  try {
+    const rewritten = await askModel(question, focus, signal);
+    if (!rewritten || /^none\b/i.test(rewritten)) return local;
+    return { ...answerLocally(pack, rewritten, focus, history), source: "model" };
+  } catch {
+    return signal.aborted ? { ...local, status: "timeout", answer: "Copilot timed out.", source: "model" } : local;
+  }
 }

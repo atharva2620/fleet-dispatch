@@ -14,7 +14,12 @@ type CopilotAnswer = {
   answer: string;
   citedIds: string[];
   timeoutMs: number;
+  focus?: Focus;
+  offers?: Offer[];
 };
+
+type Focus = {driverId?:string; orderId?:string};
+type Offer = {orderId:string; code:string; title:string; driverId:string; driverName:string; version:string};
 
 type Candidate = {driverId:string; distanceKm:number; reasons:string[]};
 type ChatTurn = {
@@ -25,6 +30,7 @@ type ChatTurn = {
   text: string;
   question?: string;
   result?: CopilotAnswer;
+  sent?: boolean;
   error?: string;
 };
 
@@ -60,6 +66,17 @@ function AnswerBody({ text }: { text: string }) {
         <tbody>{rows.map(row=><tr key={row[1]}><td>{row[1].replaceAll("-"," ")}</td><td>{row[2]}</td><td>{row[3]}</td></tr>)}</tbody>
       </table>
     </>;
+  }
+  if (text.includes("\n")) {
+    const blocks: (string | string[])[] = [];
+    for (const line of text.split("\n").filter(Boolean)) {
+      const last = blocks.at(-1);
+      if (!line.startsWith("- ")) blocks.push(line);
+      else if (Array.isArray(last)) last.push(line.slice(2));
+      else blocks.push([line.slice(2)]);
+    }
+    return <div className="copilot-answer-list">{blocks.map((block, i) => Array.isArray(block)
+      ? <ul key={i}>{block.map((item) => <li key={item}>{item}</li>)}</ul> : <p key={i}>{block}</p>)}</div>;
   }
   if (!text.includes("; ")) return <p>{text}</p>;
   const splitAt = text.indexOf(": ");
@@ -108,12 +125,11 @@ function pause(ms:number,signal:AbortSignal) {
   });
 }
 
-async function requestAnswer(text:string, facts:FactPack|null, signal:AbortSignal, unknown:string, contextIds:string[]=[]):Promise<ChatTurn> {
+async function requestAnswer(text:string, facts:FactPack|null, signal:AbortSignal, unknown:string, focus:Focus={}):Promise<ChatTurn> {
   const requested=/^(?:recommend|suggest|find) drivers for (.+?)\??$/i.exec(text);
-  const order=facts?.orders.find(o=>o.code.toLowerCase()===requested?.[1].toLowerCase() || o.id===requested?.[1]);
-  if(requested && order?.status!=="created") throw new Error("Choose an order that is still waiting for a driver.");
+  const order=requested && facts?.orders.find(o=>o.status==="created" && (o.code.toLowerCase()===requested[1].toLowerCase() || o.id===requested[1]));
   const response=await fetch(order ? "/api/backend/dispatcher/orders/"+encodeURIComponent(order.id)+"/suggestions" : "/api/backend/dispatcher/copilot",
-    order ? {cache:"no-store",signal} : {method:"POST",signal,headers:{"Content-Type":"application/json"},body:JSON.stringify({question:text,contextIds})});
+    order ? {cache:"no-store",signal} : {method:"POST",signal,headers:{"Content-Type":"application/json"},body:JSON.stringify({question:text,focus})});
   if(response.status===401) {
     window.dispatchEvent(new Event("fleet:unauthorized"));
     throw new Error("Sign in required.");
@@ -125,7 +141,7 @@ async function requestAnswer(text:string, facts:FactPack|null, signal:AbortSigna
     const candidates:Candidate[]=data.suggestions;
     const answer=candidates.length ? "Top drivers for "+order.code+": "+candidates.map(row=>row.driverId+" — "+row.reasons.join(", ")).join("; ") : "No eligible drivers are available.";
     return {...turn,text:answer,ranking:{orderId:order.id,code:order.code,candidates},
-      result:{status:"answered",source:"local-rules",answer,citedIds:[order.id,...candidates.map(row=>row.driverId)],timeoutMs:0}};
+      result:{status:"answered",source:"local-rules",answer,citedIds:[order.id,...candidates.map(row=>row.driverId)],timeoutMs:0,focus:{orderId:order.id,driverId:candidates[0]?.driverId}}};
   }
   const explained=String(data.answer||"").replace(/^unknown:\s*/i,"").trim();
   const shown=explained && !/^unknown\.?$/i.test(explained) ? explained : unknown;
@@ -221,8 +237,8 @@ export function DispatcherCopilot({onOrder,account}:{onOrder:(id:string)=>void;a
     if(panel.current) panel.current.open=false;
     const timeout=window.setTimeout(()=>request.abort("timeout"),20000);
     try {
-      const previous=[...turns].reverse().find(turn=>turn.role==="assistant" && turn.result?.citedIds?.length);
-      const [answer]=await Promise.all([requestAnswer(text,facts,signal,tx("copilotUnknown"),previous?.result?.citedIds??[]),pause(reduced?0:750,signal)]);
+      const focus=[...turns].reverse().find(turn=>turn.result?.focus)?.result?.focus;
+      const [answer]=await Promise.all([requestAnswer(text,facts,signal,tx("copilotUnknown"),focus),pause(reduced?0:750,signal)]);
       clearTimeout(timeout);
       if(!reduced && !answer.ranking && answer.result?.status==="answered"){
         const parts=answer.text.split(" zone-")[0].match(/\S+\s*/g)??[];
@@ -247,6 +263,30 @@ export function DispatcherCopilot({onOrder,account}:{onOrder:(id:string)=>void;a
         setPending("");
       }
     }
+  }
+
+  async function sendOffers(turn:ChatTurn){
+    const offers=turn.result?.offers??[];
+    if(!offers.length || active.current) return;
+    const count=offers.length===1?"1 offer":offers.length+" offers";
+    if(!await confirmAction("Send "+count+"?",offers.map(o=>o.code+" to "+o.driverName+" "+o.driverId).join(", ")+". Each driver has 30 seconds to accept.","Send "+count)) return;
+    if(active.current) return;
+    const request=new AbortController();
+    active.current=request;
+    setPending("Sending "+count+"…");
+    setTurns(old=>old.map(row=>row.id===turn.id?{...row,sent:true}:row));
+    const lines:string[]=[];
+    for(const o of offers){
+      try {
+        const response=await fetch("/api/backend/dispatcher/orders/"+encodeURIComponent(o.orderId)+"/assign",{method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({driverId:o.driverId,version:o.version,idempotencyKey:"copilot-"+turn.id+"-"+o.orderId})});
+        if(response.status===401) window.dispatchEvent(new Event("fleet:unauthorized"));
+        const data=await response.json();
+        lines.push(o.code+": "+(response.ok?"offer sent to "+o.driverName+" "+o.driverId:"not sent. "+(data.error||"Dispatch refused it.")));
+      } catch {lines.push(o.code+": could not confirm. Check Orders before trying again.");}
+    }
+    if(active.current===request){active.current=null;setPending("");}
+    setTurns(old=>[...old,{id:"a-"+Date.now(),role:"assistant",text:"Results:\n"+lines.map(line=>"- "+line).join("\n")}]);
   }
 
   function submit(event:FormEvent){event.preventDefault();void ask(question);}
@@ -333,6 +373,8 @@ export function DispatcherCopilot({onOrder,account}:{onOrder:(id:string)=>void;a
                 </li>)}</ol>
                 <button className="chat-order" onClick={()=>onOrder(ranking.orderId)}>Review assignment in Orders →</button>
               </div>:<AnswerBody text={turn.text}/>}
+              {turn.result?.offers && <button className="chat-order" data-testid="copilot-send-offers" disabled={busy||turn.sent} onClick={()=>void sendOffers(turn)}>
+                {turn.sent?"Offers processed":turn.result.offers.length===1?"Review and send offer →":"Review and send "+turn.result.offers.length+" offers →"}</button>}
               {turn.result && !ranking && turn.result.citedIds.length>0 && <details className="chat-cites">
                 <summary>{tx("copilotCited")} · {turn.result.citedIds.length}</summary>
                 {turn.result.citedIds.map(id=>{

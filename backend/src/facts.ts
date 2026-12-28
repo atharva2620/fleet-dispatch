@@ -24,6 +24,7 @@ export type FactPack = {
     status: string;
     etaMinutes: number;
     deadline: string;
+    updatedAt: string;
     late: boolean;
     driverId: string | null;
     pickupLat: number;
@@ -74,7 +75,7 @@ export async function buildFactPack(pool: pg.Pool): Promise<FactPack> {
        ORDER BY d.id`,
     ),
     pool.query(
-      `SELECT o.id, o.code, o.title, o.merchant, o.customer_name AS "customerName", o.status, o.eta_minutes AS "etaMinutes", o.deadline,
+      `SELECT o.id, o.code, o.title, o.merchant, o.customer_name AS "customerName", o.status, o.eta_minutes AS "etaMinutes", o.deadline, o.updated_at AS "updatedAt",
               o.driver_id AS "driverId",
               o.pickup_lat AS "pickupLat", o.pickup_lng AS "pickupLng",
               o.dropoff_lat AS "dropoffLat", o.dropoff_lng AS "dropoffLng",
@@ -121,6 +122,7 @@ export async function buildFactPack(pool: pg.Pool): Promise<FactPack> {
         status: row.status,
         etaMinutes: Number(row.etaMinutes),
         deadline,
+        updatedAt: new Date(row.updatedAt).toISOString(),
         late: now > Date.parse(deadline) && row.status !== "delivered",
         driverId: row.driverId ?? null,
         pickupLat: Number(row.pickupLat),

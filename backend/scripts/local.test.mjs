@@ -70,6 +70,7 @@ test("prefer a fresh fix given equal distance and slack",()=>{
 
 import {answerCopilot} from "../dist/copilot.js";
 import {classify} from "../dist/intent.js";
+import {matchAll} from "../dist/insights.js";
 test("classify varied requests using local examples",()=>{
   for(const [text,intent] of [["spare capacity","free"],["orders without drivers","waiting"],["stale GPS","signal"],["where is my pizza",null]])assert.equal(classify(text),intent);
 });
@@ -132,7 +133,7 @@ test("natural order, zone, and driver questions read the live pack",async()=>{
   assert.equal(eta.status,"answered");
   assert.match(eta.answer,/Neha Kale drv-014/);
   assert.match(eta.answer,/ETA 12 min/);
-  const follow=await answerCopilot(snapshot,"how much eta?",["drv-014","ord-pn-2107"]);
+  const follow=await answerCopilot(snapshot,"how much eta?",{driverId:"drv-014",orderId:"ord-pn-2107"});
   assert.match(follow.answer,/ETA 12 min/);
   const busy=await answerCopilot(snapshot,"Who is busy right now?");
   assert.match(busy.answer,/Neha Kale|Meera Joshi/);
@@ -146,4 +147,58 @@ test("natural order, zone, and driver questions read the live pack",async()=>{
 test("incident duration is never silently invented",()=>{
   assert.equal(structureTranscript("Traffic delay near Kharadi").delayMinutes,0);
   assert.equal(structureTranscript("Puncture in Baner, delayed 15 minutes").type,"incident");
+});
+
+const minutes=n=>new Date(Date.now()+n*60000).toISOString();
+const at=(id,name,lat,lng,extra={})=>({id,name,lat,lng,busy:false,paused:false,stale:false,quality:"good",zoneId:"zone-kothrud",zoneName:"Kothrud",updatedAt:minutes(0),...extra});
+const job=(n,title,due,extra={})=>({id:`ord-pn-${n}`,code:`PN-${n}`,title,merchant:"Shop",customerName:"Asha",pickupLabel:"Shop",dropoffLabel:"World Trade Center",status:"created",driverId:null,zoneId:"zone-kothrud",zoneName:"Kothrud",
+  pickupLat:18.51,pickupLng:73.81,dropoffLat:18.52,dropoffLng:73.83,etaMinutes:8,deadline:minutes(due),updatedAt:minutes(-60),late:due<0,...extra});
+const desk={...pack,
+  drivers:[at("drv-001","Asha Rao",18.511,73.811),at("drv-002","Ravi Patil",18.53,73.84),at("drv-008","Meera Joshi",18.515,73.815,{busy:true})],
+  orders:[job(2101,"Filter coffee",120),job(2110,"Lab samples",-30),job(2106,"Clinic papers",90,{status:"assigned",driverId:"drv-008"}),job(2108,"Phone screen replacement kit",-300,{status:"delivered",driverId:"drv-001",late:false})],
+  zones:[{id:"zone-kothrud",name:"Kothrud",driverCount:3,orderCount:3}]};
+desk.ids={drivers:desk.drivers.map(d=>d.id),orders:desk.orders.map(o=>o.id),zones:["zone-kothrud"]};
+const past={delivered:[],created:[],audit:[{action:"reject",driverId:"drv-002",at:minutes(-1)}],
+  notes:[{id:"n1",driverId:"drv-008",transcript:"Traffic jam, 12 minutes",type:"delay",delayMinutes:12,impact:[],at:minutes(0)}]};
+const say=(q,focus)=>answerCopilot(desk,q,focus,past);
+test("decisions and forecasts are computed from the desk",async()=>{
+  assert.match((await say("Which three orders should I prioritize right now and why?")).answer,/^Handle these first[^\n]*\n- PN-2110/);
+  assert.match((await say("If I assign drv-008 to PN-2101, how will it affect other deliveries?")).answer,/one active job per driver/);
+  const plan=await say("Can you optimize assignments for all pending orders simultaneously?");
+  assert.equal(new Set(plan.offers.map(o=>o.driverId)).size,2);
+  assert.match((await say("What is the probability of PN-2106 arriving on time?")).answer,/About \d+%.*\n[\s\S]*estimate/);
+  assert.match((await say("Which driver has rejected the most assignments?")).answer,/Ravi Patil drv-002/);
+  assert.match((await say("How many minutes of delay have traffic incidents caused today?")).answer,/12 min of traffic delay/);
+  assert.deepEqual(matchAll([[1,2],[1,9]]),[1,0]);
+});
+test("follow-up pronouns keep the driver and job",async()=>{
+  let focus;
+  for(const q of ["Where is drv-008?","What is his current assignment?","When will he finish it?","Who can replace him?"]){
+    const answer=await say(q,focus);
+    assert.equal(answer.status,"answered",q);
+    assert.match(answer.answer,/PN-2106/,q);
+    assert.equal(answer.focus.driverId,"drv-008",q);
+    focus=answer.focus;
+  }
+});
+test("missing records are named and never invented",async()=>{
+  for(const [q,expected] of [["Which driver has the lowest fuel level?",/not recorded/],["What is today's total profit?",/costs are not recorded/],
+    ["Show me the current traffic conditions in Pune.",/no live traffic feed/],["Why did the customer cancel PN-2101?",/is not cancelled/],["Compare today's performance with yesterday's.",/no records for yesterday/]]){
+    const answer=await say(q);
+    assert.equal(answer.status,"unknown",q);
+    assert.match(answer.answer,expected,q);
+  }
+});
+test("actions only return a proposal",async()=>{
+  const one=await say("Assign the nearest available driver to PN-2101.");
+  assert.deepEqual(one.offers.map(o=>[o.code,o.driverId]),[["PN-2101","drv-001"]]);
+  assert.match(one.answer,/Nothing has been sent yet/);
+  assert.match((await say("Cancel all overdue orders.")).answer,/Nothing was cancelled[\s\S]*PN-2110/);
+  assert.deepEqual((await say("Reassign every delivery at risk of missing its deadline.")).offers.map(o=>o.code),["PN-2110"]);
+});
+test("reworded questions reach the same calculations",async()=>{
+  assert.match((await say("What should I handle first?")).answer,/Handle these first/);
+  assert.match((await say("Who turned down offers?")).answer,/Ravi Patil/);
+  assert.match((await say("Do we have enough drivers in Kothrud?")).answer,/Kothrud (?:should have enough|may run short)/);
+  assert.equal((await say("What is the capital of France?")).status,"unknown");
 });

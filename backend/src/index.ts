@@ -23,6 +23,7 @@ import { editOrder, advanceOrder, createOrder, listOrders, listOrdersPage, parse
 import { listAudit, listAuditPage } from "./audit.js";
 import { latestEventSeq, listEvents, listEventsPage, listOrderEventsAfter, parseEventScope } from "./events.js";
 import { answerCopilot } from "./copilot.js";
+import { loadHistory } from "./insights.js";
 import { assertCitedIds, buildFactPack } from "./facts.js";
 import { ingestPing, parsePing } from "./pings.js";
 import { suggestDrivers } from "./suggest.js";
@@ -377,8 +378,11 @@ async function start() {
     try {
       const pack = await buildFactPack(pool);
       const question = String(request.body?.question ?? "");
-      const contextIds = Array.isArray(request.body?.contextIds) ? request.body.contextIds.map((id: unknown) => String(id)) : [];
-      const result = await answerCopilot(pack, question, contextIds);
+      const focus = {
+        driverId: typeof request.body?.focus?.driverId === "string" ? request.body.focus.driverId : undefined,
+        orderId: typeof request.body?.focus?.orderId === "string" ? request.body.focus.orderId : undefined,
+      };
+      const result = await answerCopilot(pack, question, focus, await loadHistory(pool));
       response.status(result.status === "timeout" ? 504 : 200).json(result);
     } catch (error) {
       const status = (error as Error & { status?: number }).status ?? 400;
