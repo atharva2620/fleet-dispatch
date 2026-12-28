@@ -1,6 +1,6 @@
 # Fleet Dispatch Console
 
-Dispatch a simulated fleet on Pune roads, take over a vehicle in a second browser profile and trace each offer through delivery. The application lives in `web/`, `backend/` and `simulator/`. No paid API or key is required. Prompt history is in [PROMPTS.md](PROMPTS.md). Design notes are in [DECISIONS.md](DECISIONS.md).
+Dispatch a simulated fleet on Pune roads, take over a vehicle in a second browser profile and trace each offer through delivery. The application lives in `web/`, `backend/` and `simulator/`. No paid API or key is required. Prompts are in [PROMPTS.md](PROMPTS.md). Design notes are in [DECISIONS.md](DECISIONS.md).
 
 ## Measured results · 28 December 2026
 
