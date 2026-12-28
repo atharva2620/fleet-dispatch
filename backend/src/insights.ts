@@ -38,11 +38,8 @@ export async function loadHistory(pool: pg.Pool): Promise<DeskHistory> {
     pool.query("SELECT action, actor, order_id, driver_id, created_at FROM audit_log ORDER BY created_at DESC LIMIT 5000"),
     pool.query(`SELECT id, driver_id, transcript, note_type, location, delay_minutes, impact, created_at FROM voice_notes
       WHERE created_at > now() - interval '3 days' ORDER BY created_at DESC, id`),
-    pool.query(`SELECT id, created_at, delivery_plate, delivery_photo IS NOT NULL AS proof,
-        package_photo IS NOT NULL AS photo, shipment->>'weight' AS weight, shipment->>'quantity' AS quantity,
-        shipment->>'unitPrice' AS price, shipment->>'payment' AS payment, shipment->>'fare' IS NOT NULL AS has_fare,
-        COALESCE((shipment->>'quantity')::numeric, 0) * COALESCE((shipment->>'unitPrice')::numeric, 0) AS value,
-        COALESCE((shipment->>'fare')::numeric, 0) AS fare, shipment->>'payment' = 'Cash on delivery' AS cash FROM orders`),
+    pool.query(`SELECT id, COALESCE((shipment->>'quantity')::numeric, 0) * COALESCE((shipment->>'unitPrice')::numeric, 0) AS value,
+        COALESCE((shipment->>'fare')::numeric, 0) AS fare, shipment->>'payment' = 'Cash on delivery' AS cash FROM orders WHERE shipment IS NOT NULL`),
     pool.query(`SELECT COALESCE(payload->>'orderId', entity_id) AS order_id, kind, payload, created_at FROM events
       WHERE entity_type IN ('order', 'assignment') ORDER BY created_at DESC, seq DESC LIMIT 5000`),
     pool.query(`SELECT d.id, m.ago, p.lat, p.lng FROM drivers d CROSS JOIN unnest(ARRAY[1,2,3,5,8,10,15,20,30]) AS m(ago)
@@ -61,11 +58,7 @@ export async function loadHistory(pool: pg.Pool): Promise<DeskHistory> {
       id: row.id, driverId: row.driver_id, transcript: row.transcript, type: row.note_type, location: row.location,
       delayMinutes: Number(row.delay_minutes), impact: row.impact ?? [], at: iso(row.created_at),
     })),
-    details: Object.fromEntries(details.rows.map((row) => [row.id, { value: Number(row.value), fare: Number(row.fare), cash: Boolean(row.cash),
-      quantity: row.quantity == null ? undefined : Number(row.quantity), weight: row.weight == null ? undefined : Number(row.weight),
-      unitPrice: row.price == null ? undefined : Number(row.price), proof: row.proof, photo: row.photo,
-      createdAt: row.created_at.toISOString(), payment: row.payment, plate: row.delivery_plate,
-      hasValue: row.quantity != null && row.price != null, hasFare: row.has_fare }])),
+    details: Object.fromEntries(details.rows.map((row) => [row.id, { value: Number(row.value), fare: Number(row.fare), cash: Boolean(row.cash) }])),
     timeline: timeline.rows.reverse().map((row) => ({
       orderId: row.order_id, kind: row.kind, driverId: row.payload.driverId ?? null, to: row.payload.to ?? null,
       before: row.payload.before ?? null, after: row.payload.after ?? null, at: iso(row.created_at),

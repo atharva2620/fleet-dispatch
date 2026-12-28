@@ -1,4 +1,3 @@
-import { analyze } from "./analytics.js";
 import type { FactPack } from "./facts.js";
 import {
   MINUTE, active, clock, isSameDay, jobOf, list, located, named, plural, rank, STATUS, timing, titled, travel, urgency,
@@ -20,7 +19,7 @@ const BREAKDOWN = /break ?down|broke|punctur|flat t[iy]re|engine/i;
 
 const NOT_RECORDED: [RegExp, string][] = [
   [/\bspeed(?:ing|ed)?\b|\boverspe/, "Speed limits and speeding violations are not recorded, so there is no evidence that anyone exceeded a limit. The desk stores GPS positions only."],
-  [/\blicen[cs]e(?! plate)|\binsurance\b|\bpermit\b|\bdocuments? expir|\bbackground check/, "Driving licences, insurance and permits are not recorded, so I cannot tell whether any has expired. A driver's record has a name, contact, vehicle and plate."],
+  [/\blicen[cs]e|\binsurance\b|\bpermit\b|\bdocuments? expir|\bbackground check/, "Driving licences, insurance and permits are not recorded, so I cannot tell whether any has expired. A driver's record has a name, contact, vehicle and plate."],
   [/\brating|\breview(?:s|ed)? (?:by|from)|\bsatisf|\bcustomer feedback|\bcomplain/, "Customer ratings, feedback and complaints are not recorded."],
   [/\bweather\b|\blosses\b|\bstorm\b|\bflood/, "Weather and financial losses are not recorded, so I cannot link any loss to weather."],
   [/\bsalar|\bwages?\b|\bpaid to drivers?\b|\bincentive|\bovertime\b|\bshift hours\b/, "Pay, incentives and working hours are not recorded."],
@@ -51,8 +50,6 @@ export function reason(pack: FactPack, history: DeskHistory, request: InsightReq
     if (pattern.test(q)) return missing(answer, [driver?.id, order?.id], { focus: { driverId: driver?.id, orderId: order?.id } });
   }
 
-  const analysis = !hypothetical && analyze(pack, history, request, focus, now);
-  if (analysis) return analysis;
 
   // Follow-ups about the options from the previous answer.
   const target = pack.orders.find((row) => row.id === focus.orderId);

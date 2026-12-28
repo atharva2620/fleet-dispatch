@@ -59,7 +59,7 @@ const ID_PATTERN = /\b(?:drv-\d{3}|ord-[0-9a-f-]{36}|zone-[a-z]+)\b/gi;
 export async function buildFactPack(pool: pg.Pool): Promise<FactPack> {
   const [drivers, orders, zones] = await Promise.all([
     pool.query(
-      `SELECT d.id, d.name,d.paused,d.vehicle_type,d.vehicle_plate,d.vehicle_model,
+      `SELECT d.id, d.name,d.paused,
               l.lat, l.lng, l.quality, l.updated_at AS "updatedAt",
               z.id AS "zoneId", z.name AS "zoneName",
               (
@@ -112,7 +112,6 @@ export async function buildFactPack(pool: pg.Pool): Promise<FactPack> {
       quality: row.quality ?? "unknown",
       stale: !row.updatedAt || now - Date.parse(row.updatedAt) > 5000,
       busy: Boolean(row.busy), paused: Boolean(row.paused),
-      vehicleType: row.vehicle_type, plate: row.vehicle_plate, model: row.vehicle_model,
       updatedAt: row.updatedAt ? new Date(row.updatedAt).toISOString() : "",
     })),
     orders: orders.rows.map((row) => {
