@@ -102,8 +102,66 @@ function cannotAnswer(pack: FactPack, timeoutMs: number, reason: string, citedId
   return {
     status: "unknown",
     source: "local-rules",
-    answer: `${reason} Live zones: ${liveZoneNames(pack)}. Ask for assigned driver names, deadlines, free drivers, late orders, or one driver such as drv-014.`,
+    answer: `${reason} Live zones: ${liveZoneNames(pack)}. Ask for an order by code, title, merchant, or customer, assigned driver names, deadlines, free drivers, late orders, or one driver such as drv-014.`,
     citedIds,
+    timeoutMs,
+  };
+}
+
+const ORDER_STOP = new Set(["which","driver","drivers","running","run","the","order","orders","is","a","an","for","of","on","who","what","where","currently","now","delivery","job","and","to","from","with","that","this","please","show","list","name","names"]);
+
+function words(text: string) {
+  return text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+}
+
+function stem(word: string) {
+  return word.endsWith("s") && word.length > 3 ? word.slice(0, -1) : word;
+}
+
+function orderHaystack(order: FactPack["orders"][number]) {
+  return [order.code, order.title, order.merchant, order.customerName, order.pickupLabel, order.dropoffLabel, order.zoneName]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+}
+
+function tokenHits(haystack: string, token: string) {
+  const needle = stem(token);
+  return haystack.includes(token) || haystack.includes(needle) || words(haystack).some((word) => stem(word) === needle);
+}
+
+function ordersFromQuestion(pack: FactPack, question: string) {
+  const tokens = words(question).filter((word) => word.length >= 3 && !ORDER_STOP.has(word));
+  if (!tokens.length) return [];
+  const ranked = pack.orders
+    .map((order) => {
+      const haystack = orderHaystack(order);
+      const hits = tokens.filter((token) => tokenHits(haystack, token));
+      return { order, hits: hits.length, distinctive: hits.some((token) => token.length >= 5) };
+    })
+    .filter((row) => row.hits > 0 && row.distinctive)
+    .sort((a, b) => b.hits - a.hits || a.order.code.localeCompare(b.order.code));
+  if (!ranked.length) return [];
+  return ranked.filter((row) => row.hits === ranked[0].hits).map((row) => row.order);
+}
+
+function driverFromName(pack: FactPack, question: string) {
+  const q = question.toLowerCase();
+  return pack.drivers.find((driver) => driver.name && q.includes(driver.name.toLowerCase())) ?? null;
+}
+
+function orderAnswer(pack: FactPack, order: FactPack["orders"][number], timeoutMs: number): CopilotAnswer {
+  const driver = order.driverId ? pack.drivers.find((row) => row.id === order.driverId) : null;
+  const who = driver ? `${driver.name} ${driver.id}` : null;
+  const answer = who
+    ? `${who} is running ${order.code} ${order.title}, status ${order.status}.`
+    : `No driver is running ${order.code} ${order.title}. It is ${order.status === "created" ? "waiting for a driver" : order.status}.`;
+  assertCitedIds(pack, answer + (order.driverId ? " " + order.driverId : "") + " " + order.id);
+  return {
+    status: "answered",
+    source: "local-rules",
+    answer,
+    citedIds: [order.id, ...(order.driverId ? [order.driverId] : [])],
     timeoutMs,
   };
 }
@@ -129,11 +187,20 @@ export function localRulesAnswer(pack: FactPack, question: string): CopilotAnswe
   if(code){
     const row=pack.orders.find(o=>o.code.toLowerCase()===code);
     if(!row)return cannotAnswer(pack, timeoutMs, `${code.toUpperCase()} is not an open or recorded order on the live board.`);
-    return {status:"answered",source:"local-rules",answer:row.code+" · "+row.status+" · "+(row.driverId??"Unassigned")+" · ETA "+row.etaMinutes+" min · deadline "+row.deadline,citedIds:[row.id,...(row.driverId?[row.driverId]:[])],timeoutMs};
+    return orderAnswer(pack, row, timeoutMs);
   }
   const asksDeadline = /deadline|miss/.test(q) || (/\blate\b/.test(q) && /driver/.test(q));
   const scope = scopeFromQuestion(pack, question);
-  const namedDriver = question.match(/\bdrv-\d{3}\b/i)?.[0]?.toLowerCase() ?? null;
+  const namedDriver = question.match(/\bdrv-\d{3}\b/i)?.[0]?.toLowerCase() ?? driverFromName(pack, question)?.id ?? null;
+  const namedOrders = ordersFromQuestion(pack, question);
+  if (namedOrders.length === 1 && /\border\b|\bdelivery\b|\brunning\b|\bwho\b|\bdriver\b/.test(q)) {
+    return orderAnswer(pack, namedOrders[0], timeoutMs);
+  }
+  if (namedOrders.length > 1 && /\border\b|\bdelivery\b|\brunning\b/.test(q)) {
+    const answer = `Matching live orders: ${namedOrders.slice(0, 6).map((order) => `${order.code} ${order.title}${order.driverId ? " with " + order.driverId : ", waiting for a driver"}`).join("; ")}.`;
+    assertCitedIds(pack, answer);
+    return { status: "answered", source: "local-rules", answer, citedIds: namedOrders.slice(0, 6).flatMap((order) => [order.id, ...(order.driverId ? [order.driverId] : [])]), timeoutMs };
+  }
 
   if (namedDriver) {
     const driver = pack.drivers.find((row) => row.id === namedDriver);

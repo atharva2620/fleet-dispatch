@@ -19,6 +19,8 @@ export type FactPack = {
     id: string;
     code: string;
     title: string;
+    merchant: string | null;
+    customerName: string | null;
     status: string;
     etaMinutes: number;
     deadline: string;
@@ -72,7 +74,7 @@ export async function buildFactPack(pool: pg.Pool): Promise<FactPack> {
        ORDER BY d.id`,
     ),
     pool.query(
-      `SELECT o.id, o.code, o.title, o.status, o.eta_minutes AS "etaMinutes", o.deadline,
+      `SELECT o.id, o.code, o.title, o.merchant, o.customer_name AS "customerName", o.status, o.eta_minutes AS "etaMinutes", o.deadline,
               o.driver_id AS "driverId",
               o.pickup_lat AS "pickupLat", o.pickup_lng AS "pickupLng",
               o.dropoff_lat AS "dropoffLat", o.dropoff_lng AS "dropoffLng",
@@ -114,6 +116,8 @@ export async function buildFactPack(pool: pg.Pool): Promise<FactPack> {
         id: row.id,
         code: row.code ? String(row.code) : String(row.id).slice(0, 12),
         title: row.title ? String(row.title) : "Pune delivery",
+        merchant: row.merchant ? String(row.merchant) : null,
+        customerName: row.customerName ? String(row.customerName) : null,
         status: row.status,
         etaMinutes: Number(row.etaMinutes),
         deadline,

@@ -35,6 +35,21 @@ test("West Zone assigned-driver questions list live names",async()=>{
   assert.match(result.answer,/Neha Kale drv-014 on PN-2107/);
   assert.doesNotMatch(result.answer,/Amit Jadhav/);
 });
+test("order questions match merchant and customer names",async()=>{
+  const snapshot={
+    ...pack,
+    drivers:[{id:"drv-014",name:"Neha Kale",busy:true,zoneId:"zone-baner",paused:false,stale:false,quality:"good",updatedAt:"2026-12-28T03:00:00.000Z"}],
+    orders:[{id:"ord-pn-2110",code:"PN-2110",title:"Lab samples, keep cool",merchant:"Sahyadri Hospital, Bibwewadi",customerName:"Sahyadri lab",pickupLabel:"Sahyadri Hospital",dropoffLabel:"Sassoon collection, Pune",status:"created",driverId:null,zoneId:"zone-hadapsar",zoneName:"Hadapsar",etaMinutes:8,deadline:"2026-12-28T01:21:11.075Z",late:true}],
+    ids:{...pack.ids,drivers:["drv-014"],orders:["ord-pn-2110"]},
+  };
+  const waiting=await answerCopilot(snapshot,"Which driver is running the sahyadri labs order?");
+  assert.equal(waiting.status,"answered");
+  assert.match(waiting.answer,/No driver is running PN-2110/);
+  snapshot.orders[0].driverId="drv-014";
+  snapshot.orders[0].status="picked_up";
+  const running=await answerCopilot(snapshot,"Which driver is running the sahyadri labs order?");
+  assert.match(running.answer,/Neha Kale drv-014 is running PN-2110/);
+});
 test("North Zone deadline questions use the live northern zones",async()=>{
   const result=await answerCopilot(pack,"Which drivers in North Zone will miss their deadline?");
   assert.equal(result.status,"answered");
