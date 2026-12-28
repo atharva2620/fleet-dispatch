@@ -1,6 +1,6 @@
 # Prompt sharing
 
-These are the prompts behind the Live Fleet Dispatch Console in `web/`, `backend/` and `simulator/`. The build ran as many short, iterative messages in Cursor and Codex, with no public chat link. This document is an edited version: I grouped those messages by feature and rewrote them afterwards as structured prompts, adding technical detail from the finished design. Section 6 holds new prompts for the next iteration, which have not been run. Passages marked **Original wording** are quoted from the working session.
+These are the prompts behind the Live Fleet Dispatch Console in `web/`, `backend/` and `simulator/`. I built it through many short, iterative messages to AI coding tools. There is no public chat link. This document is an edited version: I grouped those messages by feature and rewrote them afterwards as structured prompts, adding technical detail from the finished design. Section 6 holds new prompts for the next iteration, which have not been run. Passages marked **Original wording** are quoted from the working session.
 
 ## How the prompts are designed
 
