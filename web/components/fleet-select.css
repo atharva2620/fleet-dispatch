@@ -1,0 +1,44 @@
+.fleet-select.themed-select { min-width:0; max-width:100% }
+.fleet-select .themed-select-trigger {
+  min-width:0; min-height:42px; color:var(--ink); background:var(--surface);
+  border:1px solid var(--line-strong); font:inherit; font-size:14px; cursor:pointer;
+  transition:background .15s,border-color .15s,box-shadow .15s
+}
+.fleet-select .themed-select-trigger:hover { background:var(--surface-hover) }
+.fleet-select .themed-select-trigger:disabled { opacity:.55; cursor:default }
+.fleet-select .themed-select-trigger:is(:focus-visible,[aria-expanded=true]) {
+  outline:none; border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft)
+}
+.fleet-select .themed-select-trigger span { flex:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.fleet-select svg { flex:none; color:var(--muted); stroke:currentColor; stroke-width:1.7; fill:none; stroke-linecap:round; stroke-linejoin:round }
+.fleet-select button svg:last-child { transition:transform .18s }
+.fleet-select button[aria-expanded=true] svg:last-child { transform:rotate(180deg); color:var(--accent-hover) }
+.fleet-select.compact { max-width:min(44%,190px) }
+.fleet-select.compact .themed-select-trigger { min-height:36px; background:transparent; padding:5px 7px; gap:5px; font-size:13px; border:1px solid transparent }
+.fleet-options {
+  position:fixed; inset:auto; margin:0; padding:5px; z-index:1200;
+  border:1px solid var(--line-strong); border-radius:15px; color:var(--ink); background:var(--surface);
+  box-shadow:0 12px 36px #0002,0 3px 8px #0001; font-size:14px; line-height:1.4;
+  overflow:hidden; animation:fleet-open .15s ease-out
+}
+.fleet-options:popover-open { display:flex; flex-direction:column }
+.fleet-options [role=listbox] { overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:var(--line-strong) transparent }
+.fleet-options [role=option] {
+  display:flex; justify-content:space-between; align-items:center; gap:9px;
+  cursor:pointer; min-height:39px; padding:9px 11px; border-radius:10px; overflow-wrap:anywhere
+}
+.fleet-options [role=option]:is(:hover,[data-current=true]) { background:var(--surface-hover) }
+.fleet-options [role=option][aria-selected=true] { background:var(--accent-soft); font-weight:650 }
+.fleet-options [role=option] svg { color:var(--accent-hover); stroke-width:2.2 }
+.fleet-options input[role=combobox] { flex:none; width:100%; margin:0 0 5px; padding:10px; font-size:14px; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:10px; outline:none }
+.fleet-options input[role=combobox]:focus { border-color:var(--accent) }
+.fleet-options small { display:block; padding:10px; color:var(--muted); font-size:12px }
+@keyframes fleet-open { from { opacity:0; transform:scale(.98) } }
+@media (pointer:coarse) {
+  .fleet-options [role=option] { min-height:44px }
+  .fleet-options input[role=combobox] { font-size:16px }
+}
+@media (prefers-reduced-motion:reduce) {
+  .fleet-options { animation:none }
+  .fleet-select button svg:last-child { transition:none }
+}

@@ -1,0 +1,27 @@
+{"orderIds":["ord-9db2affe-6a51-4e61-9efa-35e809dd9617","ord-809ba2c2-cabb-4c88-836d-aa185b16f7ed"],"driverId":"drv-001","successes":1,"conflicts":19,"statuses":[201,409,409,409,409,409,409,409,409,409,409,409,409,409,409,409,409,409,409,409]}
+API-only checks passed. See Dashboard > Diagnostics for browser latency.
+Whisper confirmed traffic delay in Shivaji Nagat 12 minutes. Shivajinagar 15 -> 27
+Typed incident and delivery verified. ETA 3 -> 15
+{
+  "facts": {
+    "drivers": 50,
+    "orders": 124,
+    "zones": 6
+  },
+  "copilot": {
+    "status": "answered",
+    "source": "model",
+    "cited": [
+      "zone-baner"
+    ]
+  },
+  "suggestions": [
+    "drv-022",
+    "drv-029",
+    "drv-039"
+  ],
+  "nearest": "drv-022"
+}
+105 events recovered exactly once across pages
+Rejected and re-offered. Offline FIFO and concurrent reconnect passed [ 'ping', 'picked_up', 'delivered' ]
+Expired after 30 seconds and returned to dispatch

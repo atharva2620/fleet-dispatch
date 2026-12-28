@@ -1,0 +1,61 @@
+# dependencies
+node_modules/
+.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# testing
+coverage/
+
+# next.js
+.next/
+out/
+
+# production
+build/
+dist/
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# env files
+.env
+.env.*
+!.env.example
+
+# vercel
+.vercel
+
+# nested app installs and builds
+web/node_modules/
+web/.next/
+backend/node_modules/
+backend/dist/
+simulator/node_modules/
+simulator/dist/
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+# local auth store from the leftover demo
+/data/users.json
+/data/session-secret
+/data/*.tmp
+
+/evidence/
+/cookies.txt
+/backend/phase3-scale.json
+/fleet-dispatch.zip
+/.preview/

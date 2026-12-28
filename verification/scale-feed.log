@@ -1,0 +1,10 @@
+{"count":50,"received":250,"p95Ms":114,"maxMs":131}
+{"count":100,"received":500,"p95Ms":180,"maxMs":202}
+{"count":200,"received":1000,"p95Ms":361,"maxMs":428}
+{"count":300,"received":1500,"p95Ms":486,"maxMs":541}
+{"count":400,"received":2000,"p95Ms":580,"maxMs":694}
+{"count":500,"received":2500,"p95Ms":857,"maxMs":973}
+{"count":650,"received":3250,"p95Ms":1168,"maxMs":1334}
+{"count":800,"received":4000,"p95Ms":1597,"maxMs":1800}
+{"count":999,"received":4995,"p95Ms":3338,"maxMs":3758}
+{"lastPassed":800,"firstFailure":999,"reason":"WebSocket delivery exceeded two seconds"}

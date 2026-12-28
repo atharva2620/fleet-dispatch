@@ -1,0 +1,35 @@
+{
+  "name": "fleet-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "lint": "eslint src",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:assign-race": "node scripts/assign-race.mjs",
+    "test:phase1": "node scripts/phase1-regression.mjs",
+    "test:phase2-scenario": "npm run build && node scripts/phase2-scenario.mjs",
+    "test:phase2": "node scripts/phase2-tests.mjs",
+    "test:recovery": "node scripts/recovery.mjs",
+    "test:scale-feed": "node scripts/scale-feed.mjs",
+    "test:phase3-scale": "node scripts/phase3-scale.mjs"
+  },
+  "dependencies": {
+    "@xenova/transformers": "^2.17.2",
+    "express": "^5.1.0",
+    "pg": "^8.16.3",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "@types/express": "^5.0.3",
+    "@types/node": "^22.18.6",
+    "@types/pg": "^8.15.5",
+    "@types/ws": "^8.18.1",
+    "eslint": "^9.39.1",
+    "typescript": "^5.9.2",
+    "typescript-eslint": "^8.46.0"
+  }
+}

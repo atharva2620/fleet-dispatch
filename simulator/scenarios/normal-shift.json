@@ -1,0 +1,9 @@
+{
+  "id": "normal-shift",
+  "seed": 2026,
+  "drivers": 50,
+  "speed": 1,
+  "tickMs": 1000,
+  "dropChance": 0.04,
+  "badChance": 0.05
+}

@@ -1,0 +1,23 @@
+{
+  "name": "fleet-simulator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js --scenario scenarios/normal-shift.json",
+    "normal-shift": "node dist/index.js --scenario scenarios/normal-shift.json",
+    "ai-vs-rule": "node scripts/ai-vs-rule.mjs",
+    "scale": "node scripts/scale.mjs",
+    "lint": "eslint src",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "@types/node": "^22.18.6",
+    "eslint": "^9.39.1",
+    "typescript": "^5.9.2",
+    "typescript-eslint": "^8.46.0"
+  }
+}

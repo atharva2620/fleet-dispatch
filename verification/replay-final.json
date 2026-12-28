@@ -1,0 +1,13 @@
+{
+  "seed": 2026,
+  "orders": 30,
+  "drivers": 50,
+  "suggestions": {
+    "onTime": 25,
+    "distanceKm": 190.609
+  },
+  "nearest": {
+    "onTime": 26,
+    "distanceKm": 177.475
+  }
+}
