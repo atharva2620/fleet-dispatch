@@ -110,7 +110,7 @@ function cannotAnswer(pack: FactPack, timeoutMs: number, reason: string, citedId
 
 const ORDER_STOP = new Set([
   "which","driver","drivers","running","run","the","order","orders","is","a","an","for","of","on","who","what","where","currently","now","delivery","job","jobs","and","to","from","with","that","this","please","show","list","name","names",
-  "tell","about","doing","happen","happening","status","going","will","miss","their","deadline","late","free","available","idle","assigned","busy","waiting","unassigned","stale","signal","gps","summary","board","right","how","many","open","need","needs","attention","without","pickup","drop","destination","customer","merchant","title","zone","north","south","east","west","central","pune","desk","shift","overview","are","was","were","can","could","should","any","all","there","here","into","onto","near","around","within","missed","arrive","window",
+  "tell","about","doing","happen","happening","status","going","will","miss","their","deadline","late","free","available","idle","assigned","busy","waiting","unassigned","stale","signal","gps","summary","board","right","how","many","open","need","needs","attention","without","pickup","drop","destination","customer","merchant","title","zone","north","south","east","west","central","pune","desk","shift","overview","are","was","were","can","could","should","any","all","there","here","into","onto","near","around","within","missed","arrive","window","enroute","route","transit","road","trip","active",
 ]);
 
 function words(text: string): string[] {
@@ -189,6 +189,10 @@ function driverAnswer(pack: FactPack, driver: FactPack["drivers"][number], timeo
 
 function asksBoard(q: string) {
   return /\b(?:board summary|on the (?:pune )?board|the pune board|what is on the board|summarize|desk summary)\b|\bright now\b|\bhow many (?:open )?orders\b|\bhow many (?:free|available|idle) drivers\b|\bopen orders\b|\bwhat(?:'s| is) happening\b/.test(q);
+}
+
+function asksEnroute(q: string) {
+  return /\ben[\s-]?route\b|\bon the way\b|\bon the road\b|\bin transit\b|\bon a trip\b|\bpicked up\b|\bdelivering\b/.test(q);
 }
 
 function orderAnswer(pack: FactPack, order: FactPack["orders"][number], timeoutMs: number, question = ""): CopilotAnswer {
@@ -336,6 +340,28 @@ export function localRulesAnswer(pack: FactPack, question: string): CopilotAnswe
     const answer = `The Pune desk has ${open.length} open orders, ${late.length} late, and ${free.length} free drivers. ${zones}.`;
     assertCitedIds(pack, answer);
     return { status: "answered", source: "local-rules", answer, citedIds: citedIds(answer), timeoutMs };
+  }
+
+  if (asksEnroute(q) && !asksDeadline) {
+    const moving = pack.orders.filter((order) => order.status === "picked_up" && order.driverId && (inScope(order.zoneId, scope) || inScope(pack.drivers.find((driver) => driver.id === order.driverId)?.zoneId, scope)));
+    const place = scope ? scope.label : "the Pune desk";
+    const rows = moving.slice(0, 12).map((order) => {
+      const driver = pack.drivers.find((row) => row.id === order.driverId);
+      const who = driver ? `${driver.name} ${driver.id}` : order.driverId;
+      const zone = driver?.zoneName ? ` in ${driver.zoneName}` : "";
+      return `${who} on ${order.code} ${order.title}${zone}`;
+    });
+    const answer = moving.length
+      ? `Drivers en route in ${place}: ${rows.join("; ")}${moving.length > rows.length ? "; and more" : ""}.`
+      : `No driver is en route in ${place}.`;
+    assertCitedIds(pack, `${answer} ${moving.slice(0, 12).flatMap((order) => [order.id, order.driverId]).join(" ")}`);
+    return {
+      status: "answered",
+      source: "local-rules",
+      answer,
+      citedIds: moving.slice(0, 12).flatMap((order) => [order.id, ...(order.driverId ? [order.driverId] : [])]),
+      timeoutMs,
+    };
   }
 
   const asksAssigned = /\bassigned\b|\bbusy\b|on a (?:job|delivery)/.test(q);

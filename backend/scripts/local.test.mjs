@@ -119,6 +119,12 @@ test("natural order, zone, and driver questions read the live pack",async()=>{
   const meera=await answerCopilot(snapshot,"Where is Meera Joshi?");
   assert.match(meera.answer,/Meera Joshi drv-008/);
   assert.match(meera.answer,/PN-2106/);
+  const enroute=await answerCopilot(snapshot,"Drivers which are enroute?");
+  assert.equal(enroute.status,"answered");
+  assert.match(enroute.answer,/Neha Kale drv-014 on PN-2107/);
+  assert.doesNotMatch(enroute.answer,/Meera Joshi/);
+  const transit=await answerCopilot(snapshot,"Which drivers are en route?");
+  assert.match(transit.answer,/Neha Kale drv-014/);
   const pizza=await answerCopilot(snapshot,"Where is my pizza?");
   assert.equal(pizza.status,"unknown");
   assert.match(pizza.answer,/pizza/);
