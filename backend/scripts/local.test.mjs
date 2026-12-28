@@ -20,6 +20,21 @@ const pack={
 test("unknown locations never fall through to a whole-fleet deadline answer",()=>{
   assert.equal(localRulesAnswer(pack,"Which drivers in zone-notreal will miss a deadline?").status,"unknown");
 });
+test("West Zone assigned-driver questions list live names",async()=>{
+  const snapshot={
+    ...pack,
+    drivers:[
+      {id:"drv-014",name:"Neha Kale",busy:true,zoneId:"zone-kothrud",paused:false,stale:false},
+      {id:"drv-003",name:"Amit Jadhav",busy:false,zoneId:"zone-kothrud",paused:false,stale:false},
+    ],
+    orders:[{id:"ord-pn-2107",code:"PN-2107",driverId:"drv-014",status:"picked_up",zoneId:"zone-hadapsar"}],
+    ids:{...pack.ids,drivers:["drv-014","drv-003"],orders:["ord-pn-2107"]},
+  };
+  const result=await answerCopilot(snapshot,"List the driver names assigned in West Zone");
+  assert.equal(result.status,"answered");
+  assert.match(result.answer,/Neha Kale drv-014 on PN-2107/);
+  assert.doesNotMatch(result.answer,/Amit Jadhav/);
+});
 test("North Zone deadline questions use the live northern zones",async()=>{
   const result=await answerCopilot(pack,"Which drivers in North Zone will miss their deadline?");
   assert.equal(result.status,"answered");

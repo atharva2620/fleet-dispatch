@@ -94,6 +94,20 @@ function mentionedUnknownZone(pack: FactPack, question: string) {
   return cited.filter((id) => !allowed.has(id));
 }
 
+function liveZoneNames(pack: FactPack) {
+  return pack.zones.map((zone) => zone.name).join(", ");
+}
+
+function cannotAnswer(pack: FactPack, timeoutMs: number, reason: string, citedIds: string[] = []): CopilotAnswer {
+  return {
+    status: "unknown",
+    source: "local-rules",
+    answer: `${reason} Live zones: ${liveZoneNames(pack)}. Ask for assigned driver names, deadlines, free drivers, late orders, or one driver such as drv-014.`,
+    citedIds,
+    timeoutMs,
+  };
+}
+
 function willMissDeadline(order: FactPack["orders"][number], now: number) {
   if (!order.deadline) return null;
   const deadline = Date.parse(order.deadline);
@@ -107,20 +121,14 @@ export function localRulesAnswer(pack: FactPack, question: string): CopilotAnswe
   const timeoutMs = copilotTimeoutMs();
   const unknownZones = mentionedUnknownZone(pack, question);
   if (unknownZones.length) {
-    return {
-      status: "unknown",
-      source: "local-rules",
-      answer: "unknown",
-      citedIds: [],
-      timeoutMs,
-    };
+    return cannotAnswer(pack, timeoutMs, "That place is not a zone on the live Pune board.");
   }
 
   const q = question.toLowerCase();
   const code=q.match(/\bpn-\d+\b/i)?.[0];
   if(code){
     const row=pack.orders.find(o=>o.code.toLowerCase()===code);
-    if(!row)return {status:"unknown",source:"local-rules",answer:"unknown",citedIds:[],timeoutMs};
+    if(!row)return cannotAnswer(pack, timeoutMs, `${code.toUpperCase()} is not an open or recorded order on the live board.`);
     return {status:"answered",source:"local-rules",answer:row.code+" · "+row.status+" · "+(row.driverId??"Unassigned")+" · ETA "+row.etaMinutes+" min · deadline "+row.deadline,citedIds:[row.id,...(row.driverId?[row.driverId]:[])],timeoutMs};
   }
   const asksDeadline = /deadline|miss/.test(q) || (/\blate\b/.test(q) && /driver/.test(q));
@@ -130,7 +138,7 @@ export function localRulesAnswer(pack: FactPack, question: string): CopilotAnswe
   if (namedDriver) {
     const driver = pack.drivers.find((row) => row.id === namedDriver);
     if (!driver) {
-      return { status: "unknown", source: "local-rules", answer: "unknown", citedIds: [], timeoutMs };
+      return cannotAnswer(pack, timeoutMs, `${namedDriver} is not a driver on the live board.`);
     }
     const place = driver.zoneId ? `${driver.zoneId} (${driver.zoneName})` : "outside the six Pune zones";
     const job = pack.orders.find((order) => order.driverId === driver.id && order.status !== "delivered");
@@ -181,26 +189,34 @@ export function localRulesAnswer(pack: FactPack, question: string): CopilotAnswe
     return { status: "answered", source: "local-rules", answer, citedIds: citedIds(answer), timeoutMs };
   }
 
+  const asksAssigned = /\bassigned\b|\bbusy\b|on a (?:job|delivery)/.test(q);
+  const asksNames = (/\bnames?\b/.test(q) || /\blist\b/.test(q)) && /\bdrivers?\b/.test(q);
+  if ((asksAssigned || asksNames) && !asksDeadline && !/\bfree\b|available|idle/.test(q)) {
+    const pool = pack.drivers.filter((driver) => {
+      const job = pack.orders.find((order) => order.driverId === driver.id && order.status !== "delivered");
+      if (!asksAssigned) return inScope(driver.zoneId, scope);
+      return (inScope(driver.zoneId, scope) && driver.busy) || Boolean(job && inScope(job.zoneId, scope));
+    });
+    const place = scope ? scope.label : "the Pune desk";
+    const rows = pool.slice(0, 12).map((driver) => {
+      const job = pack.orders.find((order) => order.driverId === driver.id && order.status !== "delivered");
+      return `${driver.name} ${driver.id}${job ? " on " + job.code : ""}`;
+    });
+    const answer = pool.length
+      ? `${asksAssigned ? "Assigned drivers" : "Drivers"} in ${place}: ${rows.join("; ")}${pool.length > rows.length ? "; and more" : ""}.`
+      : `No ${asksAssigned ? "assigned driver" : "driver"} is in ${place}.`;
+    assertCitedIds(pack, answer);
+    return { status: "answered", source: "local-rules", answer, citedIds: [...new Set([...(scope?.ids ?? []), ...citedIds(answer)])], timeoutMs };
+  }
+
   if (asksDeadline && !scope) {
-    return {
-      status: "unknown",
-      source: "local-rules",
-      answer: "unknown",
-      citedIds: [],
-      timeoutMs,
-    };
+    return cannotAnswer(pack, timeoutMs, "Name a live zone, or North, South, East, West, or Central Zone, to check deadlines.");
   }
 
   if (asksDeadline && scope) {
     const drivers = pack.drivers.filter((driver) => inScope(driver.zoneId, scope));
     if (drivers.some((driver) => !driver.updatedAt)) {
-      return {
-        status: "unknown",
-        source: "local-rules",
-        answer: `unknown: live location is missing for a driver in ${scope.label}`,
-        citedIds: scope.ids,
-        timeoutMs,
-      };
+      return cannotAnswer(pack, timeoutMs, `Live location is missing for a driver in ${scope.label}.`, scope.ids);
     }
 
     const now = Date.now();
@@ -223,7 +239,7 @@ export function localRulesAnswer(pack: FactPack, question: string): CopilotAnswe
       return {
         status: "unknown",
         source: "local-rules",
-        answer: `unknown: deadline or ETA is missing for an assigned order in ${scope.label}`,
+        answer: cannotAnswer(pack, timeoutMs, `Deadline or ETA is missing for an assigned order in ${scope.label}.`, scope.ids).answer,
         citedIds: scope.ids,
         timeoutMs,
       };
@@ -248,13 +264,7 @@ export function localRulesAnswer(pack: FactPack, question: string): CopilotAnswe
     };
   }
 
-  return {
-    status: "unknown",
-    source: "local-rules",
-    answer: "unknown",
-    citedIds: [],
-    timeoutMs,
-  };
+  return cannotAnswer(pack, timeoutMs, "That question is not one the desk can compute from the live board.");
 }
 
 function modelConfig() {
@@ -308,12 +318,13 @@ async function askModel(question: string, signal: AbortSignal): Promise<string> 
 
 export async function answerCopilot(pack: FactPack, question: string): Promise<CopilotAnswer> {
   const timeoutMs=copilotTimeoutMs();
-  const unknown:CopilotAnswer={status:"unknown",source:"local-rules",answer:"unknown",citedIds:[],timeoutMs};
+  const unknown:CopilotAnswer=cannotAnswer(pack, timeoutMs, "That question is not one the desk can compute from the live board.");
   const zone=zoneFromQuestion(pack,question);
   const area=scopeFromQuestion(pack,question);
-  if(!question.trim() || mentionedUnknownZone(pack,question).length)return unknown;
-  if(/\bdrv-\d+/i.test(question) && !/\bdrv-\d{3}\b/i.test(question))return unknown;
-  if(!area && /\b(?:in|near|around|within)\s+(?!pune\b|the pune\b|transit\b)[a-z]+/i.test(question))return unknown;
+  if(!question.trim())return cannotAnswer(pack, timeoutMs, "Ask a question about the live Pune board.");
+  if(mentionedUnknownZone(pack,question).length)return cannotAnswer(pack, timeoutMs, "That place is not a zone on the live Pune board.");
+  if(/\bdrv-\d+/i.test(question) && !/\bdrv-\d{3}\b/i.test(question))return cannotAnswer(pack, timeoutMs, "Driver ids on this desk look like drv-014.");
+  if(!area && /\b(?:in|near|around|within)\s+(?!pune\b|the pune\b|transit\b)[a-z]+/i.test(question))return cannotAnswer(pack, timeoutMs, "That place is not a zone on the live Pune board.");
   if(/\b(?:drv-|pn-)/i.test(question))return localRulesAnswer(pack,question);
   const normalized=zone
     ? question.toLowerCase().replace(zone.id.toLowerCase(),"").replace(zone.name.toLowerCase(),"")

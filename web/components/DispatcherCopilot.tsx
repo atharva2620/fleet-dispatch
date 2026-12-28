@@ -127,7 +127,11 @@ async function requestAnswer(text:string, facts:FactPack|null, signal:AbortSigna
     return {...turn,text:answer,ranking:{orderId:order.id,code:order.code,candidates},
       result:{status:"answered",source:"local-rules",answer,citedIds:[order.id,...candidates.map(row=>row.driverId)],timeoutMs:0}};
   }
-  return {...turn,text:data.status==="unknown" || /^unknown\b/i.test(data.answer) ? unknown : data.answer,result:data};
+  const explained=String(data.answer||"").replace(/^unknown:\s*/i,"").trim();
+  const shown=data.status==="unknown" || /^unknown\b/i.test(data.answer)
+    ? (explained && !/^unknown\.?$/i.test(explained) ? explained : unknown)
+    : data.answer;
+  return {...turn,text:shown,result:data};
 }
 
 export function DispatcherCopilot({onOrder,account}:{onOrder:(id:string)=>void;account:string}) {
